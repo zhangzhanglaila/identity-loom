@@ -9,6 +9,34 @@ class LLMStatusResponse(BaseModel):
     base_url: Optional[str] = None
     models: List[str] = Field(default_factory=list)
     reason: Optional[str] = None
+    remote_blocked: bool = False
+
+
+class LLMSettingsIn(BaseModel):
+    """模型设置表单。api_key=None 表示保留已存值，空字符串表示清除。"""
+
+    base_url: str = ""
+    model: str = ""
+    api_key: Optional[str] = None
+    allow_remote: bool = False
+    timeout: float = 60
+
+
+class LLMSettingsOut(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    allow_remote: bool = False
+    timeout: float = 60
+    api_key_set: bool = False
+    api_key_hint: str = ""
+    is_local: bool = True
+    remote_blocked: bool = False
+
+
+class LLMSettingsTestOut(BaseModel):
+    ok: bool
+    message: str = ""
+    models: List[str] = Field(default_factory=list)
 
 
 class LLMExtractRequest(BaseModel):

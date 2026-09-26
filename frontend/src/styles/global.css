@@ -1392,6 +1392,34 @@ svg text {
   background: #fffbeb; color: #92400e; font-size: 12px; line-height: 1.7;
 }
 .llm-confirm { margin-top: 14px; }
+
+/* ---- LLM 模型设置子面板 ---- */
+.modal-backdrop--top { z-index: 1002; }
+.llm-status__gear {
+  margin-left: auto;
+  border: 1px solid #e5e7eb; border-radius: 6px;
+  background: #f9fafb; color: #4b5563;
+  font-size: 12px; padding: 4px 10px; cursor: pointer;
+  transition: border-color .15s, color .15s;
+}
+.llm-status__gear:hover { border-color: #2563eb; color: #2563eb; }
+.llm-set__field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.llm-set__row { display: flex; gap: 10px; }
+.llm-set__field--grow { flex: 1; }
+.llm-set__field--small { width: 110px; flex: none; }
+.llm-set__presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.llm-set__preset {
+  border: 1px solid #e5e7eb; border-radius: 6px;
+  background: #ffffff; color: #4b5563;
+  font-size: 12px; padding: 5px 10px; cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.llm-set__preset:hover { border-color: #2563eb; color: #2563eb; }
+.llm-set__preset.is-active { border-color: #2563eb; color: #2563eb; background: #eff6ff; }
+.llm-set__hint { margin-top: 8px; padding: 8px 12px; border: 1px solid #bbf7d0; border-radius: 6px; background: #f0fdf4; color: #166534; font-size: 12px; line-height: 1.7; }
+.llm-set__msg-ok { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
+.llm-warning--danger { border-color: #fecaca; background: #fef2f2; color: #991b1b; font-weight: 600; }
+
 .llm-section-title {
   font-size: 12px; font-weight: 700; letter-spacing: 1.5px;
   color: #4b5563; margin: 14px 0 8px; padding-bottom: 6px;

@@ -10,6 +10,7 @@ __pycache__/
 *.tmp
 
 data/private/
+data/settings/
 exports/private/
 neo4j/data/
 neo4j/logs/

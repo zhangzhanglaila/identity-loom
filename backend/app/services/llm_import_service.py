@@ -23,7 +23,7 @@ from app.services.nl_extractor import (
 class LLMImportService:
     def __init__(self, store: Any) -> None:
         self.store = store
-        self.llm = LocalLLMClient()  # 非本机地址会抛 LocalLLMError
+        self.llm = LocalLLMClient()  # 配置动态读取；地址越权在各调用点返回失败原因
 
     # -- 图快照（对齐用，只读） -------------------------------------------------
     def _snapshot(self) -> Dict[str, List[Dict[str, Any]]]:
@@ -35,9 +35,10 @@ class LLMImportService:
         return {
             "available": info["available"],
             "model": info["model"],
-            "base_url": self.llm.base_url,
+            "base_url": info.get("base_url", ""),
             "models": info.get("models", []),
             "reason": info.get("reason", ""),
+            "remote_blocked": info.get("remote_blocked", False),
         }
 
     # -- 抽取 + 对齐（不写库） --------------------------------------------------
@@ -59,7 +60,7 @@ class LLMImportService:
             if raw.get("parse_error"):
                 warnings.append("本地模型输出无法解析为 JSON，已回退到规则解析")
             else:
-                source, model = "llm", self.llm.model
+                source, model = "llm", self.llm.model_name()
         except LocalLLMError as exc:
             warnings.append(f"本地模型不可用（{exc}），已回退到规则解析")
         except Exception as exc:  # 解析层以外的异常也走兜底，不让抽取流程中断

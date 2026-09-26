@@ -46,9 +46,11 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: 8000
       PRIVATE_DATA_DIR: /data/private
+      LLM_SETTINGS_FILE: /data/settings/llm_settings.json
     volumes:
       - ./backend:/app
       - ./data/private:/data/private:ro
+      - ./data/settings:/data/settings
 
   frontend:
     build:

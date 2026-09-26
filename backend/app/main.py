@@ -9,7 +9,6 @@ from app.config import get_settings
 from app.db.neo4j import Neo4jStore
 from app.services.graph_service import GraphService
 from app.services.llm_import_service import LLMImportService
-from app.services.local_llm import LocalLLMError
 from app.services.private_loader import load_private_data
 
 
@@ -25,11 +24,9 @@ for attempt in range(30):
         time.sleep(2)
 service = GraphService(store)
 
-try:
-    llm_service = LLMImportService(store)
-except LocalLLMError:
-    # 本地 LLM 地址越权（非本机）：按隐私红线拒绝初始化，接口返回 503
-    llm_service = None
+# LLM 服务常驻构造：配置在每次调用时动态读取（模型设置页修改后立即生效），
+# 地址越权（非本机且未开 allow_remote）在调用点返回失败原因，不再阻断启动
+llm_service = LLMImportService(store)
 
 try:
     load_private_data(store, settings.private_data_dir)

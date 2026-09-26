@@ -329,8 +329,14 @@ class TestPrivacyGuard(unittest.TestCase):
         os.environ["LLM_ALLOW_REMOTE"] = ""
         try:
             get_settings.cache_clear()
+            # 新契约：构造不再抛异常，调用时动态校验并返回不可用原因
+            client = LocalLLMClient()
+            info = client.available()
+            self.assertFalse(info["available"])
+            self.assertTrue(info["remote_blocked"])
+            self.assertIn("拒绝", info["reason"])
             with self.assertRaises(LocalLLMError):
-                LocalLLMClient()
+                client.chat([{"role": "user", "content": "hi"}])
         finally:
             os.environ.pop("LLM_BASE_URL", None)
             os.environ.pop("LLM_ALLOW_REMOTE", None)
@@ -342,7 +348,10 @@ class TestPrivacyGuard(unittest.TestCase):
         try:
             get_settings.cache_clear()
             client = LocalLLMClient()
-            self.assertEqual(client.base_url, "http://127.0.0.1:11434/v1")
+            # 本机地址不被拦截（available 可能 False 因无服务在线，但不能是 remote_blocked）
+            info = client.available()
+            self.assertFalse(info.get("remote_blocked"))
+            self.assertEqual(client.model_name(), "qwen2.5:7b")
         finally:
             os.environ.pop("LLM_BASE_URL", None)
             get_settings.cache_clear()

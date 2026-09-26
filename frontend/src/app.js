@@ -96,6 +96,25 @@
       llmEngine: '抽取引擎',
       llmRuleEngine: '规则兜底',
       llmStatusFail: '无法获取 LLM 状态',
+      llmSettings: '模型设置',
+      llmPreset: '接入预设',
+      llmBaseUrl: '接口地址（OpenAI 兼容）',
+      llmModelName: '模型名称',
+      llmApiKey: 'API Key（可留空）',
+      llmApiKeyKeep: '已保存，留空则不修改',
+      llmTimeout: '超时（秒）',
+      llmAllowRemote: '允许云端接口（解除本机限制）',
+      llmLocalOk: '当前地址为本机，数据不出机器。',
+      llmRemoteWarn: '警告：身份数据（手机号/邮箱/账号）将发送到该服务器，隐私红线不再生效！',
+      llmRemoteBlocked: '该地址不在本机白名单，且未开启允许云端，请求将被拒绝。',
+      llmTest: '测试连接',
+      llmTesting: '测试中…',
+      llmTestOk: '连接成功',
+      llmTestFail: '连接失败',
+      llmSave: '保存',
+      llmSaving: '保存中…',
+      llmSaved: '已保存，立即生效',
+      llmSettingsFail: '无法读取模型设置',
       llmExtractFail: '抽取失败',
       llmApplyFail: '写入失败',
       llmExtract: '抽取候选',
@@ -207,6 +226,25 @@
       llmEngine: 'Engine',
       llmRuleEngine: 'Rules',
       llmStatusFail: 'Cannot reach LLM status',
+      llmSettings: 'Model settings',
+      llmPreset: 'Preset',
+      llmBaseUrl: 'API base URL (OpenAI-compatible)',
+      llmModelName: 'Model name',
+      llmApiKey: 'API Key (optional)',
+      llmApiKeyKeep: 'Saved — leave blank to keep',
+      llmTimeout: 'Timeout (s)',
+      llmAllowRemote: 'Allow cloud endpoint (lift local-only limit)',
+      llmLocalOk: 'Local address — data never leaves this machine.',
+      llmRemoteWarn: 'Warning: identity data (phones/emails/accounts) will be sent to that server. Privacy red line no longer applies!',
+      llmRemoteBlocked: 'Address is not on the local whitelist and remote access is off — requests will be rejected.',
+      llmTest: 'Test connection',
+      llmTesting: 'Testing…',
+      llmTestOk: 'Connected',
+      llmTestFail: 'Connection failed',
+      llmSave: 'Save',
+      llmSaving: 'Saving…',
+      llmSaved: 'Saved — effective immediately',
+      llmSettingsFail: 'Cannot load model settings',
       llmExtractFail: 'Extraction failed',
       llmApplyFail: 'Write failed',
       llmExtract: 'Extract candidates',
@@ -824,7 +862,12 @@
       ...options
     });
     if (!response.ok) {
-      throw new Error('Request failed: ' + response.status);
+      let detail = '';
+      try {
+        const j = await response.json();
+        detail = j && j.detail ? String(j.detail) : '';
+      } catch (e) { /* 忽略非 JSON 响应体 */ }
+      throw new Error('Request failed: ' + response.status + (detail ? ' - ' + detail : ''));
     }
     return response.json();
   }
@@ -875,6 +918,18 @@
 
   function applyLlmChanges(payload) {
     return request('/api/llm/apply', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  function getLlmSettings() {
+    return request('/api/llm/settings');
+  }
+
+  function saveLlmSettings(payload) {
+    return request('/api/llm/settings', { method: 'PUT', body: JSON.stringify(payload) });
+  }
+
+  function testLlmSettings(payload) {
+    return request('/api/llm/settings/test', { method: 'POST', body: JSON.stringify(payload) });
   }
 
   // 下载全量图谱备份 JSON,文件名带当天日期
@@ -2520,6 +2575,17 @@
   const LLM_NODE_KINDS = ['account', 'provider', 'identifier', 'you'];
 
   // LLM 自然语言导入：本地模型抽取 → 对齐 → 人工勾选/修正 → 确认后才写库
+  const LLM_LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0', '[::1]'];
+
+  const LLM_PRESETS = [
+    { name: 'Ollama 本机', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b', allow_remote: false },
+    { name: 'LM Studio 本机', base_url: 'http://localhost:1234/v1', model: 'qwen2.5-7b-instruct', allow_remote: false },
+    { name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-chat', allow_remote: true },
+    { name: '智谱 GLM', base_url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', allow_remote: true },
+    { name: 'Kimi', base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', allow_remote: true },
+    { name: 'OpenAI', base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', allow_remote: true },
+  ];
+
   function LlmImportDialog(props) {
     const open = props.open;
     const onClose = props.onClose;
@@ -2537,6 +2603,12 @@
     const [nodeEdits, setNodeEdits] = useState({});
     const [relChecks, setRelChecks] = useState({});
     const [relEdits, setRelEdits] = useState({});
+    // 模型设置子面板
+    const [setOpen, setSetOpen] = useState(false);
+    const [setForm, setSetForm] = useState(null);
+    const [setBusy, setSetBusy] = useState(false);
+    const [setMsg, setSetMsg] = useState(null);   // { ok: bool, text: string }
+    const [testMsg, setTestMsg] = useState(null); // { ok: bool, text: string }
 
     useEffect(() => {
       if (!open) return;
@@ -2557,6 +2629,71 @@
 
     const edit = (setter, key, field, value) =>
       setter((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), [field]: value } }));
+
+    const setFormField = (field, value) => setSetForm((f) => ({ ...f, [field]: value }));
+
+    const openSettings = () => {
+      setError('');
+      getLlmSettings()
+        .then((s) => {
+          setSetForm({
+            base_url: s.base_url || '',
+            model: s.model || '',
+            api_key: '',
+            api_key_set: !!s.api_key_set,
+            api_key_hint: s.api_key_hint || '',
+            allow_remote: !!s.allow_remote,
+            timeout: s.timeout || 60,
+          });
+          setSetMsg(null);
+          setTestMsg(null);
+          setSetOpen(true);
+        })
+        .catch((e) => setError(`${t('llmSettingsFail')}：${e.message}`));
+    };
+
+    const saveSettings = async () => {
+      if (!setForm) return;
+      setSetBusy(true);
+      setSetMsg(null);
+      setTestMsg(null);
+      try {
+        const saved = await saveLlmSettings({
+          base_url: setForm.base_url,
+          model: setForm.model,
+          api_key: setForm.api_key ? setForm.api_key : null, // 留空=保留已存
+          allow_remote: !!setForm.allow_remote,
+          timeout: Number(setForm.timeout) || 60,
+        });
+        setSetForm((f) => ({ ...f, api_key: '', api_key_set: saved.api_key_set, api_key_hint: saved.api_key_hint }));
+        setSetMsg({ ok: true, text: t('llmSaved') });
+        getLlmStatus().then(setStatus).catch(() => {}); // 刷新状态徽标
+      } catch (e) {
+        setSetMsg({ ok: false, text: e.message });
+      } finally {
+        setSetBusy(false);
+      }
+    };
+
+    const testSettings = async () => {
+      if (!setForm) return;
+      setSetBusy(true);
+      setTestMsg(null);
+      try {
+        const r = await testLlmSettings({
+          base_url: setForm.base_url,
+          model: setForm.model,
+          api_key: setForm.api_key ? setForm.api_key : null,
+          allow_remote: !!setForm.allow_remote,
+          timeout: Number(setForm.timeout) || 60,
+        });
+        setTestMsg({ ok: r.ok, text: (r.ok ? t('llmTestOk') : t('llmTestFail')) + (r.message ? '：' + r.message : '') });
+      } catch (e) {
+        setTestMsg({ ok: false, text: t('llmTestFail') + '：' + e.message });
+      } finally {
+        setSetBusy(false);
+      }
+    };
 
     const runExtract = async () => {
       if (!text.trim()) return;
@@ -2618,6 +2755,13 @@
 
     const pct = (v) => Math.round((v ?? 0) * 100) + '%';
 
+    let formHost = '';
+    let formIsLocal = true;
+    if (setForm) {
+      try { formHost = new URL(setForm.base_url).hostname.toLowerCase(); } catch (e) { formHost = ''; }
+      formIsLocal = LLM_LOCAL_HOSTS.indexOf(formHost) !== -1;
+    }
+
     return html`
       <div className="modal-backdrop" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
         <div className="modal modal--wide">
@@ -2626,13 +2770,14 @@
             ${status
               ? (status.available
                 ? html`<span className="llm-status__badge llm-status__badge--ok">${t('llmModelOk')} · ${status.model}</span>`
-                : html`<span className="llm-status__badge llm-status__badge--warn">${t('llmModelWarn')}</span>`)
+                : html`<span className="llm-status__badge llm-status__badge--warn" title=${status.reason || ''}>${t('llmModelWarn')}</span>`)
               : null}
             ${result
               ? html`<span className="llm-status__badge">
                   ${t('llmEngine')}：${result.source === 'llm' ? result.model : t('llmRuleEngine')}
                 </span>`
               : null}
+            <button type="button" className="llm-status__gear" onClick=${openSettings}>⚙ ${t('llmSettings')}</button>
           </div>
 
           <textarea
@@ -2796,6 +2941,107 @@
               </div>
             </div>` : null}
         </div>
+
+        ${setOpen && setForm ? html`
+          <div
+            className="modal-backdrop modal-backdrop--top"
+            onMouseDown=${(e) => { if (e.target === e.currentTarget) setSetOpen(false); }}
+          >
+            <div className="modal">
+              <div className="panel__title">${t('llmSettings')}</div>
+
+              <div className="llm-set__field">
+                <label className="detail-edit__label">${t('llmPreset')}</label>
+                <div className="llm-set__presets">
+                  ${LLM_PRESETS.map((p) => html`
+                    <button
+                      key=${p.name}
+                      type="button"
+                      className=${'llm-set__preset' + (setForm.base_url === p.base_url && setForm.model === p.model ? ' is-active' : '')}
+                      onClick=${() => setSetForm((f) => ({ ...f, base_url: p.base_url, model: p.model, allow_remote: p.allow_remote }))}
+                    >${p.name}</button>`)}
+                </div>
+              </div>
+
+              <div className="llm-set__field">
+                <label className="detail-edit__label">${t('llmBaseUrl')}</label>
+                <input
+                  className="detail-edit__input"
+                  value=${setForm.base_url}
+                  placeholder="http://localhost:11434/v1"
+                  onInput=${(e) => setFormField('base_url', e.target.value)}
+                  spellcheck=${false}
+                  autoComplete="off"
+                />
+              </div>
+
+              <div className="llm-set__row">
+                <div className="llm-set__field llm-set__field--grow">
+                  <label className="detail-edit__label">${t('llmModelName')}</label>
+                  <input
+                    className="detail-edit__input"
+                    value=${setForm.model}
+                    placeholder="qwen2.5:7b"
+                    onInput=${(e) => setFormField('model', e.target.value)}
+                    spellcheck=${false}
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="llm-set__field llm-set__field--small">
+                  <label className="detail-edit__label">${t('llmTimeout')}</label>
+                  <input
+                    className="detail-edit__input"
+                    type="number"
+                    min="5"
+                    max="300"
+                    value=${setForm.timeout}
+                    onInput=${(e) => setFormField('timeout', e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="llm-set__field">
+                <label className="detail-edit__label">${t('llmApiKey')}</label>
+                <input
+                  className="detail-edit__input"
+                  type="password"
+                  value=${setForm.api_key}
+                  placeholder=${setForm.api_key_set ? (setForm.api_key_hint + ' · ' + t('llmApiKeyKeep')) : ''}
+                  onInput=${(e) => setFormField('api_key', e.target.value)}
+                  autoComplete="new-password"
+                  spellcheck=${false}
+                />
+              </div>
+
+              <label className="llm-check">
+                <input
+                  type="checkbox"
+                  checked=${setForm.allow_remote}
+                  onChange=${(e) => setFormField('allow_remote', e.target.checked)}
+                />
+                <span>${t('llmAllowRemote')}</span>
+              </label>
+
+              ${formIsLocal
+                ? html`<div className="llm-set__hint">✓ ${t('llmLocalOk')}</div>`
+                : (setForm.allow_remote
+                  ? html`<div className="llm-warning llm-warning--danger">⚠ ${t('llmRemoteWarn')}</div>`
+                  : html`<div className="llm-warning">⚠ ${t('llmRemoteBlocked')}</div>`)}
+
+              ${setMsg ? html`<div className=${'llm-warning' + (setMsg.ok ? ' llm-set__msg-ok' : '')}>${setMsg.ok ? '✓ ' : ''}${setMsg.text}</div>` : null}
+              ${testMsg ? html`<div className=${'llm-warning' + (testMsg.ok ? ' llm-set__msg-ok' : '')}>${testMsg.ok ? '✓ ' : ''}${testMsg.text}</div>` : null}
+
+              <div className="modal__actions">
+                <button className="toolbar__button" onClick=${() => setSetOpen(false)}>${t('close')}</button>
+                <button className="toolbar__button" onClick=${testSettings} disabled=${setBusy}>
+                  ${setBusy && !setMsg ? t('llmTesting') : t('llmTest')}
+                </button>
+                <button className="toolbar__button" onClick=${saveSettings} disabled=${setBusy}>
+                  ${setBusy ? t('llmSaving') : t('llmSave')}
+                </button>
+              </div>
+            </div>
+          </div>` : null}
       </div>
     `;
   }
