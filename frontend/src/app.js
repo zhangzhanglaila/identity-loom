@@ -64,6 +64,10 @@
       exportBackup: '导出备份',
       exportHint: '导出当前全部节点和关系为 JSON 文件，换电脑后在此文件中导入即可完整恢复。',
       exportFailed: '导出失败，请确认后端服务正常。',
+      exportHtml: '导出 HTML',
+      exportHtmlTitle: '把当前视图导出成一个可以独立打开的网页',
+      exportHtmlFailed: '导出 HTML 失败，请刷新页面后重试。',
+      exportHtmlMissing: '导出模块未加载，请按 Ctrl + F5 强制刷新后再试。',
       fileLoaded: '已载入文件：',
       fileReadError: '文件读取失败，请重试。',
       nodeIdPrompt: '节点 ID',
@@ -194,6 +198,10 @@
       exportBackup: 'Export backup',
       exportHint: 'Export all nodes and relationships as a JSON file. Import it here on another computer to fully restore the graph.',
       exportFailed: 'Export failed. Check that the backend is running.',
+      exportHtml: 'Export HTML',
+      exportHtmlTitle: 'Export the current view as a standalone web page',
+      exportHtmlFailed: 'HTML export failed. Refresh the page and try again.',
+      exportHtmlMissing: 'Export module not loaded — press Ctrl + F5 to hard-refresh.',
       fileLoaded: 'Loaded file: ',
       fileReadError: 'Failed to read the file. Please try again.',
       nodeIdPrompt: 'Node id',
@@ -991,6 +999,55 @@
     return request('/api/llm/settings/test', { method: 'POST', body: JSON.stringify(payload) });
   }
 
+  // 触发浏览器下载一段文本（HTML / JSON 共用）
+  function downloadTextFile(text, filename, mime) {
+    const blob = new Blob([text], { type: mime + ';charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function localDateParts() {
+    const now = new Date();
+    const pad = (v) => String(v).padStart(2, '0');
+    const date = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const time = pad(now.getHours()) + ':' + pad(now.getMinutes());
+    return { date: date, time: time, label: date + ' ' + time };
+  }
+
+  // 没有画布坐标时（比如在列表视图里导出）用的兜底布局：YOU 居中，其余按类型分环
+  function radialFallbackPositions(nodes) {
+    const cx = 600;
+    const cy = 400;
+    const positions = {};
+    const rings = [
+      { kinds: ['provider', 'platform', 'identifier'], radius: 210 },
+      { kinds: ['account'], radius: 330 },
+      { kinds: ['tag'], radius: 400 }
+    ];
+    nodes.filter((node) => node.kind === 'you').forEach((node) => {
+      positions[node.id] = { x: cx, y: cy };
+    });
+    rings.forEach((ring) => {
+      const list = nodes
+        .filter((node) => ring.kinds.includes(node.kind))
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      list.forEach((node, index) => {
+        const angle = (index / Math.max(1, list.length)) * Math.PI * 2 - Math.PI / 2;
+        positions[node.id] = {
+          x: cx + Math.cos(angle) * ring.radius,
+          y: cy + Math.sin(angle) * ring.radius
+        };
+      });
+    });
+    return positions;
+  }
+
   // 下载全量图谱备份 JSON,文件名带当天日期
   async function downloadBackup() {
     const response = await fetch(API_BASE + '/api/export/json');
@@ -1033,6 +1090,7 @@
     const onAddNode = props.onAddNode;
     const onAddRelationship = props.onAddRelationship;
     const onImport = props.onImport;
+    const onExportHtml = props.onExportHtml;
     const onLlmImport = props.onLlmImport;
     const onToggleSidebar = props.onToggleSidebar;
     const isSidebarOpen = props.isSidebarOpen;
@@ -1074,6 +1132,7 @@
         <button className="toolbar__button" onClick=${onAddNode}>${t('addNode')}</button>
         <button className="toolbar__button" onClick=${onAddRelationship}>${t('addEdge')}</button>
         <button className="toolbar__button" onClick=${onImport}>${t('import')}</button>
+        <button className="toolbar__button" onClick=${onExportHtml} title=${t('exportHtmlTitle')}>${t('exportHtml')}</button>
         <button className="toolbar__button" onClick=${onLlmImport}>${t('llmImport')}</button>
         <button className="toolbar__button toolbar__button--language" onClick=${onToggleLanguage} lang=${locale === 'zh' ? 'en' : 'zh'}>${t('languageToggle')}</button>
       </div>
@@ -1970,6 +2029,7 @@
     const onSelectRelationship = props.onSelectRelationship;
     const onClearSelection = props.onClearSelection;
     const onNodeContextMenu = props.onNodeContextMenu;
+    const snapshotRef = props.snapshotRef;
     const svgRef = useRef(null);
     const canvasRef = useRef(null);
     const containerRef = useRef(null);
@@ -2085,6 +2145,23 @@
         };
         loadAt(0);
       });
+
+      // 导出 HTML：把每个节点在当前布局里的落定坐标交出去。
+      // 用 positionCache（tick 时写入）而不是 node.x —— 布局跑完后节点对象可能已换新。
+      if (snapshotRef) {
+        snapshotRef.current = () => {
+          const positions = {};
+          processed.nodes.forEach((node) => {
+            const cached = positionCacheRef.current.get(node.id);
+            const x = cached ? cached.x : node.x;
+            const y = cached ? cached.y : node.y;
+            if (typeof x === 'number' && typeof y === 'number' && isFinite(x) && isFinite(y)) {
+              positions[node.id] = { x: x, y: y };
+            }
+          });
+          return positions;
+        };
+      }
 
       const width = container.clientWidth || 1000;
       const height = container.clientHeight || 700;
@@ -3262,6 +3339,8 @@
     const bootStartedRef = useRef(false);
     const bootTimersRef = useRef([]);
     const neighborReqRef = useRef(0);
+    // GraphCanvas 挂载后写进来的"当前坐标快照"取数函数，导出 HTML 时用
+    const exportSnapshotRef = useRef(null);
     const t = createT(locale);
 
     const clearLoadRetry = useCallback(() => {
@@ -3609,6 +3688,54 @@
       setImportOpen(false);
     };
 
+    // 导出"现在看到的效果"：当前筛选后的节点 + 画布上的落定坐标 + 图标候选，
+    // 打包成一个不依赖后端、双击就能看的 HTML 文件。
+    const handleExportHtml = () => {
+      const exporter = window.IdentityLoomExport;
+      if (!exporter || typeof exporter.buildHtml !== 'function') {
+        window.alert(t('exportHtmlMissing'));
+        return;
+      }
+      try {
+        const nodes = filteredGraph.nodes;
+        if (!nodes.length) return;
+        const snapshot = exportSnapshotRef.current ? exportSnapshotRef.current() : null;
+        const fallback = radialFallbackPositions(nodes);
+        const payloadNodes = nodes.map((node) => {
+          const pos = (snapshot && snapshot[node.id]) || fallback[node.id] || {};
+          return {
+            id: node.id,
+            kind: node.kind,
+            name: node.name || node.id,
+            display_name: node.display_name || null,
+            platform: node.platform || null,
+            username: node.username || null,
+            memberCount: node.memberCount,
+            x: typeof pos.x === 'number' ? Math.round(pos.x * 100) / 100 : null,
+            y: typeof pos.y === 'number' ? Math.round(pos.y * 100) / 100 : null,
+            icons: iconCandidatesForNode(node).slice(0, 3)
+          };
+        });
+        const links = filteredGraph.relationships.map((rel) => ({
+          source: typeof rel.source === 'object' ? rel.source.id : rel.source,
+          target: typeof rel.target === 'object' ? rel.target.id : rel.target,
+          type: rel.relation_type || rel.label || 'related_to'
+        }));
+        const stamp = localDateParts();
+        const htmlText = exporter.buildHtml({
+          title: t('appName'),
+          exportedAt: stamp.label,
+          layout: layoutMode === 'layered' ? t('layered') : t('spider'),
+          selected: selectedNode ? selectedNode.id : null,
+          nodes: payloadNodes,
+          links: links
+        });
+        downloadTextFile(htmlText, 'identity-loom-' + stamp.date + '.html', 'text/html');
+      } catch (err) {
+        window.alert(t('exportHtmlFailed'));
+      }
+    };
+
     return html`
       <div className="app-shell">
         <${Toolbar}
@@ -3643,6 +3770,7 @@
           onAddNode=${() => setAddNodeOpen(true)}
           onAddRelationship=${() => { setAddRelSource(null); setAddRelTarget(null); setAddRelOpen(true); }}
           onImport=${() => setImportOpen(true)}
+          onExportHtml=${handleExportHtml}
           onLlmImport=${() => setLlmImportOpen(true)}
           onToggleSidebar=${() => setIsSidebarOpen((open) => !open)}
           isSidebarOpen=${isSidebarOpen}
@@ -3689,6 +3817,7 @@
                     onSelectRelationship=${handleSelectRelationship}
                     onClearSelection=${handleClearSelection}
                     onNodeContextMenu=${handleNodeContextMenu}
+                    snapshotRef=${exportSnapshotRef}
                   />
                 `
               : html`

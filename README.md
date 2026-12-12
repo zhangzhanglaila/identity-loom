@@ -49,6 +49,7 @@ A playful spider-web themed boot screen sets the mood before the graph appears.
 - 支持手动录入、JSON 导入和 CSV 导入 / Support manual entry, JSON import, and CSV import
 - 自然语言导入（LLM 预填 + 人工确认） / Natural-language import (LLM prefill + human confirm)
 - 搜索并在多个匹配间循环跳转 / Search and cycle through matches
+- 一键把当前视图导出成独立 HTML，离线双击即可查看 / Export the current view as a standalone HTML page
 - 私有数据不进入 git / Keep private data out of git
 
 ## 图谱怎么读 / How to read the graph
@@ -68,6 +69,18 @@ A playful spider-web themed boot screen sets the mood before the graph appears.
 | **橙色 + 箭头** | `login_by`：用某个账号登录另一个服务（箭头指向"登录手段"那一端） |
 
 未选中节点时，只有 `YOU` 与主账号之间的连线是亮的，其余压暗；点开任意节点后，与它相关的连线才会按上面的颜色亮出来。
+
+## 导出为网页 / Export as HTML
+
+工具栏 **导出 HTML**：把**当前这一屏**（当前的筛选、当前的布局）打包成一个 `.html` 文件，
+双击就能在浏览器里打开，不依赖后端、换台电脑也能看。
+
+- **导出的是"看到的效果"**：文件里存的是当下力导向布局已经落定的坐标，打开后不再重排，
+  所以和导出那一刻长得一样；滚轮缩放、拖动平移、悬停高亮、双击居中都能用。
+- **只带画面上的信息**：节点名称、用户名、平台、关系类型。邮箱、手机号、备注、密码这类
+  字段不写进文件（详情面板里才有的内容不会跟着走）。
+- **图标**：优先内嵌本地 SVG；其余用 favicon 的远程地址，断网时自动退回首字母。
+- 想看全部名称点右上角「全部名称」；布局乱了点「适应窗口」。
 
 ## 自然语言导入 / NL import
 
