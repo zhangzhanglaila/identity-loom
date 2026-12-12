@@ -56,7 +56,7 @@
       edit: '编辑',
       delete: '删除',
       loading: '正在加载本地图谱…',
-      loadFailed: '无法读取本地图谱，请先启动 Neo4j 和后端服务。',
+      loadFailed: '无法读取本地图谱，请先启动后端服务。',
       emptyGraph: '本地图谱暂无数据。',
       noSearchResults: '没有找到匹配节点。',
       searchFailed: '搜索失败，请确认后端服务正常。',
@@ -103,10 +103,10 @@
       llmApiKey: 'API Key（可留空）',
       llmApiKeyKeep: '已保存，留空则不修改',
       llmTimeout: '超时（秒）',
-      llmAllowRemote: '允许云端接口（解除本机限制）',
-      llmLocalOk: '当前地址为本机，数据不出机器。',
-      llmRemoteWarn: '警告：身份数据（手机号/邮箱/账号）将发送到该服务器，隐私红线不再生效！',
-      llmRemoteBlocked: '该地址不在本机白名单，且未开启允许云端，请求将被拒绝。',
+      llmAllowRemote: '允许将待解析的身份文本发送到该远程地址',
+      llmLocalOk: '当前地址为本机，身份文本不会离开本机。',
+      llmRemoteWarn: '警告：你输入的待解析文本（含手机号/邮箱/账号等身份信息）将发送到该服务器，不再受本机隐私保护。',
+      llmRemoteBlocked: '该地址为远程服务器。为保护身份数据，需勾选上方选项同意发送后才能使用。',
       llmTest: '测试连接',
       llmTesting: '测试中…',
       llmTestOk: '连接成功',
@@ -186,7 +186,7 @@
       edit: 'Edit',
       delete: 'Delete',
       loading: 'Loading local graph…',
-      loadFailed: 'Unable to read the local graph. Start Neo4j and the backend first.',
+      loadFailed: 'Unable to read the local graph. Start the backend first.',
       emptyGraph: 'The local graph has no data yet.',
       noSearchResults: 'No matching nodes found.',
       searchFailed: 'Search failed. Check that the backend is running.',
@@ -233,10 +233,10 @@
       llmApiKey: 'API Key (optional)',
       llmApiKeyKeep: 'Saved — leave blank to keep',
       llmTimeout: 'Timeout (s)',
-      llmAllowRemote: 'Allow cloud endpoint (lift local-only limit)',
-      llmLocalOk: 'Local address — data never leaves this machine.',
-      llmRemoteWarn: 'Warning: identity data (phones/emails/accounts) will be sent to that server. Privacy red line no longer applies!',
-      llmRemoteBlocked: 'Address is not on the local whitelist and remote access is off — requests will be rejected.',
+      llmAllowRemote: 'Allow sending the text to be parsed to this remote address',
+      llmLocalOk: 'Local address — the text to be parsed never leaves this machine.',
+      llmRemoteWarn: 'Warning: the text you enter (containing phones/emails/accounts) will be sent to that server. Local privacy protection no longer applies.',
+      llmRemoteBlocked: 'This is a remote server. To protect your identity data, tick the option above to allow sending.',
       llmTest: 'Test connection',
       llmTesting: 'Testing…',
       llmTestOk: 'Connected',
@@ -371,6 +371,35 @@
     account: '#ffffff',
     identifier: '#1f2937',
     tag: '#f89d51'
+  };
+
+  // 节点画布上的视觉半径（节点循环和连线箭头定位共用，避免两处写不一样）
+  function nodeVisualRadius(node) {
+    if (node.kind === 'you') return 27;
+    if (node.kind === 'provider' || node.kind === 'identifier' || node.kind === 'platform') return 22;
+    if (node.kind === 'account') return 17;
+    return 13;
+  }
+
+  // 关系按类型分色。注意：这里只改"颜色/线宽/虚实/箭头"，不改"亮不亮" ——
+  // 亮的判定仍然是原来的 isActiveLink（默认只点亮 YOU 与主账号之间的那批线）。
+  // idle = 未点中任何节点时的透明度，刻意压得很低：默认画面仍以"YOU ↔ 主账号"为主，
+  // 颜色主要在你点开某个节点、相关连线被点亮时才跳出来。
+  const relationshipStyles = {
+    // 拥有：YOU → 账号，118 条，结构性噪声，最淡
+    owns: { rgb: 'rgba(150, 224, 247, ', idle: 0.13, active: 0.56, width: 0.7 },
+    // 属于平台：账号 → 平台
+    belongs_to: { rgb: 'rgba(120, 190, 225, ', idle: 0.13, active: 0.50, width: 0.7 },
+    // 绑定：账号 → 手机号/邮箱，紫色
+    binds: { rgb: 'rgba(199, 146, 234, ', idle: 0.20, active: 0.88, width: 1.0 },
+    // 验证：同上但虚线
+    verifies: { rgb: 'rgba(199, 146, 234, ', idle: 0.17, active: 0.80, width: 0.9, dash: [4, 4] },
+    // 用某账号登录：橙色 + 箭头（方向有语义：被登录的服务 → 用来登录的账号）
+    // 橙色在深底上比紫色更跳，所以同一个观感下橙色要比紫色低一点
+    login_by: { rgb: 'rgba(255, 184, 107, ', idle: 0.16, active: 0.95, width: 1.2, arrow: true },
+    registered_by: { rgb: 'rgba(148, 163, 184, ', idle: 0.14, active: 0.6, width: 0.8 },
+    uses: { rgb: 'rgba(148, 163, 184, ', idle: 0.14, active: 0.6, width: 0.8 },
+    default: { rgb: 'rgba(150, 224, 247, ', idle: 0.14, active: 0.56, width: 0.7 }
   };
 
   const spideyAvatarUrl = '/assets/spider-theme/spidey-x-avatar.jpg';
@@ -2210,27 +2239,54 @@
           const tx = link.target?.x;
           const ty0 = link.target?.y;
           if (sx == null || sy0 == null || tx == null || ty0 == null) return;
+          const type = link.relation_type || link.label;
+          const style = relationshipStyles[type] || relationshipStyles.default;
           const active = isActiveLink(link);
           const aIntro = link.source && typeof link.source === 'object' ? nodeIntro(link.source) : { alpha: 1, dropY: 0 };
           const bIntro = link.target && typeof link.target === 'object' ? nodeIntro(link.target) : { alpha: 1, dropY: 0 };
           const linkIn = Math.min(aIntro.alpha, bIntro.alpha);
+          const alpha = (active ? style.active : style.idle) * linkIn;
+          if (alpha <= 0.004) return;
           const sy = sy0 + (aIntro.dropY || 0);
           const ty = ty0 + (bIntro.dropY || 0);
-          ctx.beginPath();
-          ctx.moveTo(sx, sy);
           const dx = tx - sx;
           const dy = ty - sy;
           const dr = Math.sqrt(dx * dx + dy * dy) * 0.82;
-          ctx.strokeStyle = 'rgba(150, 224, 247, ' + ((active ? 0.56 : 0.16) * linkIn).toFixed(3) + ')';
-          ctx.lineWidth = active ? 1.6 : 0.7;
-          ctx.quadraticCurveTo((sx + tx) / 2, (sy + ty) / 2 - dr * 0.06, tx, ty);
+          const cx = (sx + tx) / 2;
+          const cy = (sy + ty) / 2 - dr * 0.06;
+
+          ctx.strokeStyle = style.rgb + alpha.toFixed(3) + ')';
+          ctx.lineWidth = active ? style.width + 0.9 : style.width;
+          ctx.setLineDash(style.dash || []);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(cx, cy, tx, ty);
           ctx.stroke();
+          ctx.setLineDash([]);
+
+          // 只有 login_by 画箭头：它的方向有语义（被登录的服务 → 用来登录的账号/方式）。
+          // 其它关系的方向在视觉上不重要，画箭头只会让图更乱。
+          if (style.arrow) {
+            const targetNode = link.target && typeof link.target === 'object' ? link.target : null;
+            const tipRadius = targetNode ? nodeVisualRadius(targetNode) : 12;
+            const angle = Math.atan2(ty - cy, tx - cx);
+            const tipX = tx - Math.cos(angle) * (tipRadius + 2);
+            const tipY = ty - Math.sin(angle) * (tipRadius + 2);
+            const size = 7.5;
+            ctx.beginPath();
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tipX - size * Math.cos(angle - 0.42), tipY - size * Math.sin(angle - 0.42));
+            ctx.lineTo(tipX - size * Math.cos(angle + 0.42), tipY - size * Math.sin(angle + 0.42));
+            ctx.closePath();
+            ctx.fillStyle = style.rgb + Math.min(1, alpha * 1.15).toFixed(3) + ')';
+            ctx.fill();
+          }
         });
 
         processed.nodes.forEach((node) => {
           const active = isActiveNode(node);
           const hasIcon = Boolean(iconUrlForNode(node));
-          const r = node.kind === 'you' ? 27 : node.kind === 'account' ? 17 : node.kind === 'provider' || node.kind === 'identifier' || node.kind === 'platform' ? 22 : 13;
+          const r = nodeVisualRadius(node);
           const fill = node.kind === 'you'
             ? '#050608'
             : node.kind === 'account'
@@ -2265,7 +2321,17 @@
             ctx.fill();
           }
           ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
+          if (node.kind === 'identifier') {
+            // 标识（手机号/邮箱）画成菱形：和平台/账号的圆形区分开，
+            // 形状差异比"紫色描边 vs 青色描边"可靠得多
+            ctx.moveTo(x, y - r);
+            ctx.lineTo(x + r, y);
+            ctx.lineTo(x, y + r);
+            ctx.lineTo(x - r, y);
+            ctx.closePath();
+          } else {
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+          }
           ctx.fillStyle = fill;
           ctx.fill();
           ctx.lineWidth = node.id === selectedNodeId ? 3 : 1.5;
@@ -2578,12 +2644,48 @@
   const LLM_LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0', '[::1]'];
 
   const LLM_PRESETS = [
-    { name: 'Ollama 本机', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b', allow_remote: false },
-    { name: 'LM Studio 本机', base_url: 'http://localhost:1234/v1', model: 'qwen2.5-7b-instruct', allow_remote: false },
-    { name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-chat', allow_remote: true },
-    { name: '智谱 GLM', base_url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', allow_remote: true },
-    { name: 'Kimi', base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', allow_remote: true },
-    { name: 'OpenAI', base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', allow_remote: true },
+    { name: 'Ollama 本机', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b', allow_remote: false,
+      models: [
+        'qwen2.5:7b', 'qwen2.5:14b', 'qwen2.5:32b', 'qwen2.5:72b',
+        'qwen3:8b', 'qwen3:14b', 'qwen3:32b',
+        'llama3.1:8b', 'llama3.1:70b', 'llama3.3:70b',
+        'deepseek-r1:7b', 'deepseek-r1:14b', 'deepseek-r1:32b',
+        'qwen2.5-coder:7b', 'qwen2.5-coder:14b', 'qwen2.5-coder:32b',
+        'gemma2:9b', 'gemma2:27b',
+        'mistral:7b', 'mistral-nemo:12b',
+        'phi3.5:14b', 'yi:34b', 'glm4:9b',
+      ] },
+    { name: 'LM Studio 本机', base_url: 'http://localhost:1234/v1', model: 'qwen2.5-7b-instruct', allow_remote: false,
+      models: [
+        'qwen2.5-7b-instruct', 'qwen2.5-14b-instruct', 'qwen2.5-32b-instruct',
+        'qwen3-8b-instruct', 'qwen3-14b-instruct',
+        'llama-3.2-3b-instruct', 'llama-3.1-8b-instruct', 'llama-3.1-70b-instruct', 'llama-3.3-70b-instruct',
+        'deepseek-r1-distill-qwen-7b', 'deepseek-r1-7b', 'deepseek-r1-14b',
+        'gemma-2-9b-it', 'gemma-2-27b-it',
+        'mistral-7b-instruct', 'mistral-nemo-12b-instruct',
+        'phi-3.5-mini-instruct', 'phi-3.5-14b-instruct',
+      ] },
+    { name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-flash', allow_remote: true,
+      models: [
+        'deepseek-flash',       // V4.1 Flash（最新，推荐）
+        'deepseek-v4-pro',      // V4 Pro
+        'deepseek-v4-flash',    // 旧名兼容（路由到 V4.1 Flash）
+        'deepseek-chat',        // 旧名（将弃用）
+        'deepseek-reasoner',    // 旧名（将弃用）
+      ] },
+    { name: '智谱 GLM', base_url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', allow_remote: true,
+      models: [
+        'glm-4-flash', 'glm-4', 'glm-4-plus', 'glm-4-air', 'glm-4-airx', 'glm-4-long',
+        'glm-4-0520', 'glm-4-plus-0111', 'glm-4v-plus', 'glm-4.6',
+      ] },
+    { name: 'Kimi', base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', allow_remote: true,
+      models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k', 'moonshot-v1-auto'] },
+    { name: 'OpenAI', base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', allow_remote: true,
+      models: [
+        'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo',
+        'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
+        'o1', 'o1-mini', 'o1-preview', 'o3', 'o3-mini',
+      ] },
   ];
 
   function LlmImportDialog(props) {
@@ -2609,6 +2711,7 @@
     const [setBusy, setSetBusy] = useState(false);
     const [setMsg, setSetMsg] = useState(null);   // { ok: bool, text: string }
     const [testMsg, setTestMsg] = useState(null); // { ok: bool, text: string }
+    const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
 
     useEffect(() => {
       if (!open) return;
@@ -2757,9 +2860,13 @@
 
     let formHost = '';
     let formIsLocal = true;
+    let modelOptions = [];
     if (setForm) {
       try { formHost = new URL(setForm.base_url).hostname.toLowerCase(); } catch (e) { formHost = ''; }
       formIsLocal = LLM_LOCAL_HOSTS.indexOf(formHost) !== -1;
+      const matched = LLM_PRESETS.find((p) => p.base_url === setForm.base_url);
+      if (matched && matched.models) modelOptions = matched.models;
+      else if (setForm.model) modelOptions = [setForm.model];
     }
 
     return html`
@@ -2978,14 +3085,35 @@
               <div className="llm-set__row">
                 <div className="llm-set__field llm-set__field--grow">
                   <label className="detail-edit__label">${t('llmModelName')}</label>
-                  <input
-                    className="detail-edit__input"
-                    value=${setForm.model}
-                    placeholder="qwen2.5:7b"
-                    onInput=${(e) => setFormField('model', e.target.value)}
-                    spellcheck=${false}
-                    autoComplete="off"
-                  />
+                  <div className="llm-set__combo">
+                    <input
+                      className="detail-edit__input llm-set__combo-input"
+                      value=${setForm.model}
+                      placeholder="qwen2.5:7b"
+                      onFocus=${() => setModelDropdownOpen(true)}
+                      onInput=${(e) => { setFormField('model', e.target.value); setModelDropdownOpen(true); }}
+                      onBlur=${() => setTimeout(() => setModelDropdownOpen(false), 150)}
+                      spellcheck=${false}
+                      autoComplete="off"
+                    />
+                    <button
+                      type="button"
+                      className="llm-set__combo-btn"
+                      onMouseDown=${(e) => { e.preventDefault(); setModelDropdownOpen((o) => !o); }}
+                      tabIndex=${-1}
+                    >▾</button>
+                    ${modelDropdownOpen ? html`
+                      <div className="llm-set__dropdown">
+                        ${modelOptions.length
+                          ? modelOptions.map((m) => html`
+                              <div
+                                className=${'llm-set__dropdown-item' + (m === setForm.model ? ' is-active' : '')}
+                                onMouseDown=${(e) => { e.preventDefault(); setFormField('model', m); setModelDropdownOpen(false); }}
+                              >${m}</div>`)
+                          : html`<div className="llm-set__dropdown-empty">（可手动输入模型名）</div>`}
+                      </div>
+                    ` : null}
+                  </div>
                 </div>
                 <div className="llm-set__field llm-set__field--small">
                   <label className="detail-edit__label">${t('llmTimeout')}</label>
@@ -3229,6 +3357,9 @@
       searchNavRef.current = { term, matches, index: idx };
       setSearchNav({ total: matches.length, index: idx });
       setSearchState('ready');
+      // 后端曾经连不上而进入 error 态时，搜索成功说明它已恢复：
+      // 必须把 dataState 拉回 ready，否则画布永远不渲染，看起来"搜索没反应"。
+      setDataState('ready');
       setDisplayMode('full');
       // 整批结果并入图谱, 循环切换时目标节点都已存在
       setGraph((prev) => ({ nodes: dedupeById([...prev.nodes, ...matches]), relationships: prev.relationships }));
@@ -3480,7 +3611,16 @@
             : null}
           <main className="graph-area">
             ${dataState !== 'ready'
-              ? html`<div className="graph-status graph-status--${dataState}">${t(dataState === 'loading' ? 'loading' : dataState === 'empty' ? 'emptyGraph' : 'loadFailed')}</div>`
+              ? html`<div
+                  className=${'graph-status graph-status--' + dataState}
+                  onClick=${dataState === 'error' ? () => loadGraph() : null}
+                  title=${dataState === 'error' ? (locale === 'zh' ? '点击重试' : 'Click to retry') : null}
+                >
+                  ${t(dataState === 'loading' ? 'loading' : dataState === 'empty' ? 'emptyGraph' : 'loadFailed')}
+                  ${dataState === 'error'
+                    ? html`<span className="graph-status__retry">${locale === 'zh' ? '（点击重试）' : ' (click to retry)'}</span>`
+                    : null}
+                </div>`
               : viewMode === 'graph'
               ? html`
                   <${GraphCanvas}
