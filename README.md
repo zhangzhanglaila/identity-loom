@@ -56,8 +56,13 @@ A playful spider-web themed boot screen sets the mood before the graph appears.
 | 形状 | 含义 |
 |---|---|
 | 大圆（红边） | `YOU`，你自己 |
-| 圆（青边） | 账号、平台 |
+| 圆（青边） | 账号 |
+| 大圆（深色边） | 平台，仅当该平台下有 2 个以上账号时出现（如 Google 主号 + 小号） |
 | **菱形**（紫边） | 标识：手机号、邮箱 |
+
+> 一个平台只挂 1 个账号时不再单独画平台点：平台信息（名称、图标）本来就在账号上，
+> 多画一个同名节点只是把同一件事画了两遍。所以 **单账号平台 = 一个点**，
+> 多账号平台 = 平台点 + 若干账号点。
 
 | 连线 | 含义 |
 |---|---|
@@ -101,6 +106,7 @@ Passwords and tokens are deliberately kept out of the graph — only identity to
 | 脚本 | 用途 |
 |---|---|
 | `tools/cleanup_graph.py` | 把密码 / 令牌 / 恢复码从图谱移除，并把备注里被压成 `?` 的换行还原。默认只预览，加 `--apply` 才写库 |
+| `tools/merge_single_account_providers.py` | 把"只挂 1 个账号"的平台节点收回账号里（删多余平台点、登录型平台点改判为账号）。自然语言导入写库时也会自动执行同一套规则。默认只预览，加 `--apply` 才写库 |
 | `tools/export_neo4j.py` | 把旧 Neo4j 库导出成 JSON（从 Docker + Neo4j 版本迁移时用，需要 `pip install neo4j`） |
 
 ## 运行 / Run

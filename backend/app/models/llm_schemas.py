@@ -98,3 +98,5 @@ class LLMApplyResponse(BaseModel):
     nodes: int
     relationships: int
     skipped_relationships: int = 0
+    # 写库后按"平台节点只在多账号时保留"的规则收掉的平台节点数量
+    merged_providers: int = 0
