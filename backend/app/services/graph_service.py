@@ -1,10 +1,10 @@
 from typing import Any, Dict, List
 
-from app.db.neo4j import Neo4jStore
+from app.db.base import GraphStore
 
 
 class GraphService:
-    def __init__(self, store: Neo4jStore) -> None:
+    def __init__(self, store: GraphStore) -> None:
         self.store = store
 
     @staticmethod
@@ -41,14 +41,28 @@ class GraphService:
             "extra": payload.get("extra", {}),
         }
 
-    def import_graph(self, nodes: List[Dict[str, Any]], relationships: List[Dict[str, Any]]) -> Dict[str, int]:
+    def import_graph(
+        self, nodes: List[Dict[str, Any]], relationships: List[Dict[str, Any]]
+    ) -> Dict[str, int]:
+        """批量导入：先写节点再写关系。
+
+        悬空端点/非法字段的关系单独跳过并计数，不让一条坏数据毁掉整批导入
+        （旧实现里这类关系会被静默丢弃且不计数）。
+        """
         node_count = 0
         rel_count = 0
+        skipped = 0
         for node in nodes:
             self.store.upsert_node(self.normalize_node(node))
             node_count += 1
         for rel in relationships:
-            self.store.upsert_relationship(self.normalize_relationship(rel))
+            try:
+                self.store.upsert_relationship(self.normalize_relationship(rel))
+            except ValueError:
+                skipped += 1
+                continue
             rel_count += 1
-        return {"nodes": node_count, "relationships": rel_count}
-
+        result: Dict[str, int] = {"nodes": node_count, "relationships": rel_count}
+        if skipped:
+            result["skipped_relationships"] = skipped
+        return result

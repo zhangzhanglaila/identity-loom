@@ -40,7 +40,10 @@ def build_graph_router(service: GraphService) -> APIRouter:
 
     @router.patch("/nodes/{node_id}")
     def patch_node(node_id: str, payload: NodeUpdate):
-        updated = service.store.update_node(node_id, payload.model_dump(exclude_none=True))
+        try:
+            updated = service.store.update_node(node_id, payload.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not updated:
             raise HTTPException(status_code=404, detail="Node not found")
         return updated
@@ -54,14 +57,21 @@ def build_graph_router(service: GraphService) -> APIRouter:
 
     @router.post("/relationships")
     def create_relationship(payload: RelationshipCreate):
-        return service.store.upsert_relationship(payload.model_dump())
+        # 端点不存在/端点与 id 不一致：明确 400，不再像旧实现那样"返回成功但没写"
+        try:
+            return service.store.upsert_relationship(payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.patch("/relationships/{relationship_id}")
     def patch_relationship(relationship_id: str, payload: RelationshipUpdate):
-        updated = service.store.update_relationship(
-            relationship_id,
-            payload.model_dump(exclude_none=True),
-        )
+        try:
+            updated = service.store.update_relationship(
+                relationship_id,
+                payload.model_dump(exclude_none=True),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not updated:
             raise HTTPException(status_code=404, detail="Relationship not found")
         return updated

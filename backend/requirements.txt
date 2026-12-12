@@ -1,6 +1,6 @@
 fastapi==0.115.0
-uvicorn[standard]==0.30.6
-neo4j==5.23.1
+# 不用 uvicorn[standard]：本项目没有 WebSocket/uvloop 需求，去掉 extras 可少装
+# websockets/uvloop/httptools/watchfiles 四个二进制依赖，安装更稳、体积更小
+uvicorn==0.30.6
 pydantic==2.8.2
 python-multipart==0.0.9
-

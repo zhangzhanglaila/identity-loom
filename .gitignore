@@ -16,6 +16,11 @@ neo4j/data/
 neo4j/logs/
 neo4j/import/private/
 
+# SQLite 库及其 WAL 附属文件（默认在 data/private 下，这里再兜一层）
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
 backend/.venv/
 frontend/node_modules/
 frontend/dist/
