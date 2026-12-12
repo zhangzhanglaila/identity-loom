@@ -31,36 +31,62 @@ GRAPH_FILE = PROJECT_ROOT / "data" / "private" / "graph.json"
 
 DEMO_TEXT = "我的谷歌账号绑定了 QQ 邮箱和 180 主号"
 
-# 模拟本地模型对 DEMO_TEXT 的理想输出（含用户口语、别名、片段号码）
-FAKE_LLM_JSON = json.dumps(
-    {
-        "entities": [
-            {"mention": "我的谷歌账号", "kind": "account", "name": "Google 主账号",
-             "properties": {"platform": "Google"}},
-            {"mention": "QQ邮箱", "kind": "identifier", "name": "QQ邮箱",
-             "properties": {"email": "demo@example.com"}},
-            {"mention": "180主号", "kind": "identifier", "name": "主号 180",
-             "properties": {"phone": "180"}},
-            {"mention": "谷歌", "kind": "provider", "name": "Google",
-             "properties": {"platform": "Google"}},
-        ],
-        "relationships": [
-            {"source_mention": "我的谷歌账号", "target_mention": "谷歌",
-             "relation_type": "belongs_to", "confidence": 0.95},
-            {"source_mention": "我的谷歌账号", "target_mention": "QQ邮箱",
-             "relation_type": "binds", "confidence": 0.9},
-            {"source_mention": "我的谷歌账号", "target_mention": "180主号",
-             "relation_type": "binds", "confidence": 0.9},
-        ],
-        "uncertainties": [],
-    },
-    ensure_ascii=False,
-)
+def fake_llm_json(email: str) -> str:
+    """模拟本地模型对 DEMO_TEXT 的理想输出（含用户口语、别名、片段号码）。
+
+    邮箱由调用方从图谱里取，测试代码里不写死任何真实地址。
+    """
+    return json.dumps(
+        {
+            "entities": [
+                {"mention": "我的谷歌账号", "kind": "account", "name": "Google 主账号",
+                 "properties": {"platform": "Google"}},
+                {"mention": "QQ邮箱", "kind": "identifier", "name": "QQ邮箱",
+                 "properties": {"email": email}},
+                {"mention": "180主号", "kind": "identifier", "name": "主号 180",
+                 "properties": {"phone": "180"}},
+                {"mention": "谷歌", "kind": "provider", "name": "Google",
+                 "properties": {"platform": "Google"}},
+            ],
+            "relationships": [
+                {"source_mention": "我的谷歌账号", "target_mention": "谷歌",
+                 "relation_type": "belongs_to", "confidence": 0.95},
+                {"source_mention": "我的谷歌账号", "target_mention": "QQ邮箱",
+                 "relation_type": "binds", "confidence": 0.9},
+                {"source_mention": "我的谷歌账号", "target_mention": "180主号",
+                 "relation_type": "binds", "confidence": 0.9},
+            ],
+            "uncertainties": [],
+        },
+        ensure_ascii=False,
+    )
 
 
 def load_graph():
     payload = json.loads(GRAPH_FILE.read_text(encoding="utf-8"))
     return payload["nodes"], payload["relationships"]
+
+
+def primary_email(nodes):
+    """取图谱里第一个带 email 的标识节点，供测试用；避免在仓库里出现真实邮箱。"""
+    for node in nodes:
+        if node.get("kind") == "identifier" and (node.get("email") or "").strip():
+            return node["email"].strip(), node["id"]
+    raise AssertionError("测试数据里没有带 email 的标识节点")
+
+
+def bound_email(nodes, relationships, account_id):
+    """取某个账号已经绑定/验证过的邮箱标识，让断言不依赖具体是哪个邮箱。"""
+    identifiers = {n["id"]: n for n in nodes if n.get("kind") == "identifier"}
+    for rel in relationships:
+        if rel.get("source") != account_id:
+            continue
+        if rel.get("relation_type") not in ("binds", "verifies"):
+            continue
+        node = identifiers.get(rel.get("target"))
+        if node and (node.get("email") or "").strip():
+            return node["email"].strip(), node["id"]
+    return primary_email(nodes)
 
 
 class FakeStore:
@@ -103,11 +129,12 @@ class TestAlignerMatch(unittest.TestCase):
     def setUpClass(cls):
         nodes, _ = load_graph()
         cls.aligner = EntityAligner(nodes)
+        cls.email, cls.email_node_id = primary_email(nodes)
 
     def test_email_exact(self):
-        r = self.aligner.match("demo@example.com", "identifier", {"email": "demo@example.com"})
+        r = self.aligner.match(self.email, "identifier", {"email": self.email})
         self.assertTrue(r["matched"])
-        self.assertEqual(r["node"]["id"], "email_qq")
+        self.assertEqual(r["node"]["id"], self.email_node_id)
         self.assertEqual(r["confidence"], 1.0)
 
     def test_phone_tail(self):
@@ -172,7 +199,9 @@ class TestLLMPathAlign(unittest.TestCase):
     def setUpClass(cls):
         nodes, rels = load_graph()
         cls.nodes, cls.rels = nodes, rels
-        cls.raw = parse_extraction(FAKE_LLM_JSON)
+        email, email_id = bound_email(nodes, rels, "google_main")
+        cls.email_node_id = email_id
+        cls.raw = parse_extraction(fake_llm_json(email))
         cls.aligner = EntityAligner(nodes)
         cls.aligned = cls.aligner.align_extraction(cls.raw, rels)
 
@@ -190,8 +219,8 @@ class TestLLMPathAlign(unittest.TestCase):
         by_key = {(r["source"], r["target"], r["relation_type"]): r for r in rels}
         # belongs_to: account -> provider（方向规范）
         self.assertIn(("google_main", "prov_Google", "belongs_to"), by_key)
-        # binds: account -> identifier
-        self.assertIn(("google_main", "email_qq", "binds"), by_key)
+        # binds: account -> identifier（邮箱从图谱里取，不写死）
+        self.assertIn(("google_main", self.email_node_id, "binds"), by_key)
         # 重复关系：图中已存在 google_main -> prov_Google belongs_to
         self.assertEqual(by_key[("google_main", "prov_Google", "belongs_to")]["status"], "duplicate")
 

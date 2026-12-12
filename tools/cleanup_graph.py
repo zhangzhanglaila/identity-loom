@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""一次性数据清理：把密码/令牌/恢复码从图谱移除，修正 2736 邮箱，还原 notes 换行，补齐文档里缺的条目。
+"""把密码 / 令牌 / 恢复码从图谱里移除，并把备注中被压成 "?" 的换行还原。
 
 用法（项目根目录）：
     python tools/cleanup_graph.py            # 只预览，不写库
     python tools/cleanup_graph.py --apply    # 真正写库
 
-不读取、不修改 密码文档 的内容，只按已知事实操作。
+只做通用脱敏，脚本里不含任何个人数据：
+具体的邮箱修正、补节点这类一次性操作，请按当时的数据单独处理，不要写进仓库。
 """
 import argparse
 import re
@@ -18,87 +19,71 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.db.sqlite import SQLiteStore  # noqa: E402
 
 # 默认库路径按仓库根目录解析，不依赖当前工作目录
-# （曾经因为从仓库根跑、而配置里是相对 backend/ 的 ../data/... 而建出一个空库）
 DEFAULT_DB = ROOT / "data" / "private" / "identity-loom.sqlite3"
 
-POINTER = "〔见 密码文档〕"
+# 脱敏后留下的指针，指向你自己的密码文档（不要在这里写出文档的真实文件名）
+POINTER = "〔见密码文档〕"
 
-# ---- A. 敏感片段（顺序重要：先具体，后通用）------------------------------
+# ---- 名称里的敏感片段 -----------------------------------------------------
 NAME_RULES = [
     (re.compile(r"[（(]\s*服务密码[^）)]*[）)]"), ""),
 ]
+
+# ---- 正文里的敏感片段（顺序重要：先具体，后通用）--------------------------
 TEXT_RULES = [
-    (re.compile(r"服务密码\s*[:：]?\s*(?!〔)[0-9]{4,8}"), f"服务密码{POINTER}"),
-    (re.compile(r"(?i)authtoken\s+(?!〔)[A-Za-z0-9+/=_\-]{8,}"), f"Authtoken{POINTER}"),
-    (re.compile(r"恢复码\s*[:：]?\s*(?!〔)(?:[0-9a-f]{5}-[0-9a-f]{5}[\s,，]*)+", re.I), f"恢复码{POINTER}"),
+    # 注意：分隔符只用 [ \t]，不要用 \s —— 否则 "密码" 独占一行时会把下一行整个吃掉
+    (re.compile(r"服务密码[ \t]*[:：]?[ \t]*(?!〔)[0-9]{4,8}"), f"服务密码{POINTER}"),
+    (re.compile(r"(?i)authtoken[ \t]+(?!〔)[A-Za-z0-9+/=_\-]{8,}"), f"Authtoken{POINTER}"),
+    (re.compile(r"恢复码[ \t]*[:：]?[ \t]*(?!〔)(?:[0-9a-f]{5}-[0-9a-f]{5}[\s,，]*)+", re.I), f"恢复码{POINTER}"),
     # "账号 user / pass" —— 保留用户名，抹掉斜杠后的那一半
-    (re.compile(r"(账号\s*[^\s/；;?]+)\s*/\s*(?!〔)[^\s；;?]+"), rf"\1 / {POINTER}"),
+    (re.compile(r"(账号[ \t]*[^\s/；;?]+)[ \t]*/[ \t]*(?!〔)[^\s；;?]+"), rf"\1 / {POINTER}"),
     # API Key / token：key: xxx、api_key=xxx、token: xxx
     (
         re.compile(
-            r"(?i)\b(api[_-]?key|key|token|secret)\b\s*[:：=]\s*(?!〔)[A-Za-z0-9_\-./+]{8,}"
+            r"(?i)\b(api[_-]?key|key|token|secret)\b[ \t]*[:：=][ \t]*(?!〔)[A-Za-z0-9_\-./+]{8,}"
         ),
         rf"\1: {POINTER}",
     ),
     # JSON 风格："password":"xxx"
     (
-        re.compile(r"(?i)(\"?(?:password|passwd|pwd)\"?\s*[:：=]\s*\")(?!〔)[^\"]{1,80}(\")"),
+        re.compile(r"(?i)(\"?(?:password|passwd|pwd)\"?[ \t]*[:：=][ \t]*\")(?!〔)[^\"]{1,80}(\")"),
         rf"\1{POINTER}\2",
     ),
-    # 手势密码
+    # 手势密码（必须带分隔符，否则会把 "gesture:" 后面的词整个吃掉）
     (
-        re.compile(r"(?i)\bgesture\b\s*[:：=]?\s*(?!〔)[^\s,，;；?]{1,40}"),
+        re.compile(r"(?i)\bgesture[ \t]*[:：=][ \t]*[^\s,，;；?]{1,40}"),
         f"gesture: {POINTER}",
     ),
-    # 裸令牌：sk-xxxx / k2a_xxxx
+    # 裸令牌：sk-xxxx / k2a_xxxx 这类
     (re.compile(r"\b(?:sk|k2a)[-_][A-Za-z0-9]{16,}"), POINTER),
-    (re.compile(r"密码\s*[:：]?\s*(?!〔)[^\s?，,；;（）()]{2,60}"), f"密码{POINTER}"),
+    (re.compile(r"密码[ \t]*[:：]?[ \t]*(?!〔)[^\s?，,；;（）()]{2,60}"), f"密码{POINTER}"),
 ]
 
-BAD_EMAIL = "bad@example.com"
-GOOD_EMAIL = "demo@example.com"
-PASSWORD_LIKE_USERNAME = "example-password"
 
-# ---- C2. 文档里存在、图谱里缺失的条目 --------------------------------------
-NEW_NODES = [
-    {"id": "prov_SQLark", "kind": "provider", "name": "SQLark"},
-    {"id": "sqlark", "kind": "account", "name": "SQLark", "platform": "SQLark"},
-    {"id": "prov_Muse", "kind": "provider", "name": "Muse"},
-    {"id": "muse", "kind": "account", "name": "Muse", "platform": "Muse"},
-    {"id": "apple_oversea", "kind": "account", "name": "Apple 海外账户", "platform": "Apple"},
-    {
-        "id": "email_gmail_secondary",
-        "kind": "identifier",
-        "name": "Gmail(secondary)",
-        "email": "demo2@example.com",
-    },
-]
-NEW_RELATIONS = [
-    ("you", "sqlark", "owns"),
-    ("sqlark", "prov_SQLark", "belongs_to"),
-    ("sqlark", "email_qq", "binds"),
-    ("sqlark", "phone_180", "binds"),
-    ("you", "muse", "owns"),
-    ("muse", "prov_Muse", "belongs_to"),
-    ("muse", "email_gmail", "binds"),
-    ("you", "apple_oversea", "owns"),
-    ("apple_oversea", "prov_Apple", "belongs_to"),
-    ("apple_oversea", "email_gmail", "binds"),
-    ("google_main", "email_gmail_secondary", "binds"),
-]
+def _sub_safe(pattern: re.Pattern, replacement: str, text: str) -> str:
+    """替换时跳过"落在已有指针内部"的片段，避免把 〔见密码文档〕 再套一层。"""
+    pointer_spans = [m.span() for m in re.finditer(r"〔[^〕]*〕", text)]
+
+    def substitute(match: re.Match) -> str:
+        start, end = match.span()
+        if any(start < span_end and span_start < end for span_start, span_end in pointer_spans):
+            return match.group(0)
+        return match.expand(replacement)
+
+    return pattern.sub(substitute, text)
 
 
 def redact_name(value: str) -> str:
     out = value
-    for pat, repl in NAME_RULES:
-        out = pat.sub(repl, out)
+    for pattern, replacement in NAME_RULES:
+        out = _sub_safe(pattern, replacement, out)
     return re.sub(r"\s+", " ", out).strip()
 
 
 def redact_text(value: str) -> str:
     out = value
-    for pat, repl in TEXT_RULES:
-        out = pat.sub(repl, out)
+    for pattern, replacement in TEXT_RULES:
+        out = _sub_safe(pattern, replacement, out)
     return out
 
 
@@ -118,109 +103,39 @@ def main() -> None:
 
     store = SQLiteStore(str(args.db or DEFAULT_DB))
     store.ensure_schema()
-    data = store.export_all()
-    nodes = {n["id"]: n for n in data["nodes"]}
-    relations = data["relationships"]
-
-    ident_email = {
-        (n.get("email") or "").strip().lower(): n["id"]
-        for n in data["nodes"]
-        if n.get("kind") == "identifier" and (n.get("email") or "").strip()
-    }
-    linked = set()
-    for r in relations:
-        linked.add((r["source"], r["target"]))
-        linked.add((r["target"], r["source"]))
+    nodes = store.export_all()["nodes"]
 
     changes = []
-
-    def push(node_id, field, old, new):
-        if old != new:
-            changes.append((node_id, field, old, new))
-
-    # ---- A: 敏感信息 ----
-    for node in data["nodes"]:
+    for node in nodes:
         if node.get("name"):
-            new = redact_name(node["name"])
-            if new != node["name"]:
-                push(node["id"], "name", node["name"], new)
-                node["name"] = new
+            new_name = redact_name(node["name"])
+            if new_name != node["name"]:
+                changes.append((node["id"], "name", node["name"], new_name))
+                node["name"] = new_name
         if node.get("notes"):
-            new = redact_text(node["notes"])
-            if new != node["notes"]:
-                push(node["id"], "notes", node["notes"], new)
-                node["notes"] = new
+            new_notes = redact_text(node["notes"])
+            if new_notes != node["notes"]:
+                changes.append((node["id"], "notes", node["notes"], new_notes))
+                node["notes"] = new_notes
+            # 脱敏之后再还原换行，避免把指针文本拆开
+            restored = restore_newlines(node["notes"])
+            if restored != node["notes"]:
+                changes.append((node["id"], "notes", node["notes"], restored))
+                node["notes"] = restored
 
-    # ---- B: 2736 邮箱 / 密码当用户名 ----
-    for node in data["nodes"]:
-        user = node.get("username") or ""
-        if BAD_EMAIL in user:
-            new = user.replace(BAD_EMAIL, GOOD_EMAIL)
-            push(node["id"], "username", user, new)
-            node["username"] = new
-            user = new
-        if user.strip() == PASSWORD_LIKE_USERNAME:
-            push(node["id"], "username", user, "")
-            node["username"] = ""
-            user = ""
-
-    # ---- B2: 同一邮箱既有标识节点、又抄在账号字段里 → 清掉字段（关系已存在）----
-    for node in data["nodes"]:
-        if node.get("kind") != "account":
-            continue
-        for field in ("email", "username"):
-            value = (node.get(field) or "").strip()
-            if not value:
-                continue
-            key = value.lower()
-            ident = ident_email.get(key)
-            if not ident or ident == node["id"]:
-                continue
-            if (node["id"], ident) not in linked:
-                continue
-            push(node["id"], field, node.get(field), "")
-            node[field] = ""
-
-    # ---- C1: 还原换行（放在脱敏之后，避免把指针文本再拆开）----
-    for node in data["nodes"]:
-        if node.get("notes"):
-            new = restore_newlines(node["notes"])
-            if new != node["notes"]:
-                push(node["id"], "notes", node["notes"], new)
-                node["notes"] = new
-
-    # ---- C2: 补齐缺失条目 ----
-    existing_ids = {n["id"] for n in data["nodes"]}
-    add_nodes = [n for n in NEW_NODES if n["id"] not in existing_ids]
-    existing_rel_keys = {(r["source"], r["target"], r["relation_type"]) for r in relations}
-    add_rels = [r for r in NEW_RELATIONS if r not in existing_rel_keys]
-
-    # ---- 输出 ----
     print(f"待修改字段: {len(changes)} 处")
     for node_id, field, old, new in changes:
-        a = (old or "").replace("\n", "\\n")
-        b = (new or "").replace("\n", "\\n")
-        print(f"  {node_id:<20} {field:<9} {a[:56]!r} -> {b[:56]!r}")
-    print(f"\n待新增节点: {len(add_nodes)} 个 -> {[n['id'] for n in add_nodes]}")
-    print(f"待新增关系: {len(add_rels)} 条")
+        before = (old or "").replace("\n", "\\n")
+        after = (new or "").replace("\n", "\\n")
+        print(f"  {node_id:<20} {field:<6} {before[:52]!r} -> {after[:52]!r}")
 
     if not args.apply:
         print("\n[dry-run] 没有写库。加 --apply 执行。")
         return
 
-    for node_id, field, old, new in changes:
+    for node_id, field, _old, new in changes:
         store.update_node(node_id, {field: new})
-    for node in add_nodes:
-        store.upsert_node(node)
-    for source, target, rtype in add_rels:
-        store.upsert_relationship({
-            "id": f"rel__{source}__{rtype}__{target}",
-            "source": source,
-            "target": target,
-            "relation_type": rtype,
-        })
-    print(f"\n[applied] 更新 {len(changes)} 处，新增 {len(add_nodes)} 节点 / {len(add_rels)} 关系")
-    print("库内统计:", store.stats())
+    print(f"\n[applied] 更新 {len(changes)} 处，库内统计: {store.stats()}")
 
 
 if __name__ == "__main__":
