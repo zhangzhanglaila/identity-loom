@@ -3,13 +3,13 @@ Identity Loom / 身份织网
 
 手机号越办越多，账号散落在几十个平台：哪个小号绑了哪张卡？哪台旧手机、甚至借出去的设备还在登录？主号、小号、第三方登录、实名认证……缠成一团死结。等你想注销账号、换绑登录方式或排查安全风险时，根本无从下手。
 
-**Identity Loom** 把这些散落的身份织成一张图：以 `YOU` 为中心，账号、平台、登录方式和绑定关系一目了然。完全本地优先，数据永远不会离开你自己的机器。
+**Identity Loom** 把这些散落的身份织成一张图：以 `YOU` 为中心，账号、平台、登录方式和绑定关系一目了然。完全本地优先：数据默认只存在你自己的机器上。
 
 ---
 
 Phone numbers pile up and accounts sprawl across dozens of platforms. Which alt account is bound to which SIM? Which old phone — or a device you lent someone — is still logged in? Main accounts, alts, third-party sign-ins, real-name verifications... they tangle into a knot. By the time you want to close an account, rebind a login, or audit your own security, there is nowhere to begin.
 
-**Identity Loom** weaves these scattered identities into a single map: with `YOU` at the center, every account, platform, login method, and binding relationship is visible at a glance. Fully local-first — your data never leaves your machine.
+**Identity Loom** weaves these scattered identities into a single map: with `YOU` at the center, every account, platform, login method, and binding relationship is visible at a glance. Fully local-first — by default your data never leaves your machine.
 
 ## 页面展示 / Screenshots
 
@@ -36,24 +36,44 @@ A playful spider-web themed boot screen sets the mood before the graph appears.
 
 ## 技术栈 / Stack
 
-- 前端 / Frontend: React + D3.js
+- 前端 / Frontend: React + D3.js（htm 模板，免构建）
 - 后端 / Backend: FastAPI
-- 存储 / Storage: Neo4j
-- 运行方式 / Runtime: Docker Compose
+- 存储 / Storage: SQLite（单文件，零守护进程）
+- 运行方式 / Runtime: 本机 Python 直接运行，不需要 Docker
 
 ## 功能 / What it does
 
 - 记录同一平台下的多个账号 / Record many accounts per platform
 - 围绕 `YOU` 展示关系图 / Show relationship graph around `YOU`
+- 节点与关系可内联编辑、右键删除 / Inline edit and right-click delete
 - 支持手动录入、JSON 导入和 CSV 导入 / Support manual entry, JSON import, and CSV import
 - 自然语言导入（LLM 预填 + 人工确认） / Natural-language import (LLM prefill + human confirm)
+- 搜索并在多个匹配间循环跳转 / Search and cycle through matches
 - 私有数据不进入 git / Keep private data out of git
+
+## 图谱怎么读 / How to read the graph
+
+| 形状 | 含义 |
+|---|---|
+| 大圆（红边） | `YOU`，你自己 |
+| 圆（青边） | 账号、平台 |
+| **菱形**（紫边） | 标识：手机号、邮箱 |
+
+| 连线 | 含义 |
+|---|---|
+| 灰青细线 | `owns`：YOU 拥有该账号 |
+| 淡青细线 | `belongs_to`：账号属于某平台 |
+| 紫色实线 | `binds`：账号绑定了手机号 / 邮箱 |
+| 紫色虚线 | `verifies`：账号用该标识验证 |
+| **橙色 + 箭头** | `login_by`：用某个账号登录另一个服务（箭头指向"登录手段"那一端） |
+
+未选中节点时，只有 `YOU` 与主账号之间的连线是亮的，其余压暗；点开任意节点后，与它相关的连线才会按上面的颜色亮出来。
 
 ## 自然语言导入 / NL import
 
 工具栏 **LLM 导入**：直接输入口语描述（"我的谷歌账号绑定了 QQ 邮箱和 180 主号"），
 本地模型抽取实体与关系，对齐到已有节点后生成"待确认清单"，人工勾选/修正后才写入图谱。
-**LLM 只预填、不写库**，身份数据不经过任何云端接口。
+**LLM 只预填、不写库**；默认只调用本机模型，身份文本不出本机。
 
 - 默认走本地 Ollama（`LLM_BASE_URL`，见 `.env.example`）；未运行时自动降级为规则解析，精度较低但流程可用。
 - 隐私红线：LLM 地址必须是本机（localhost/127.0.0.1），远程地址默认拒绝（`LLM_ALLOW_REMOTE=true` 可显式放开，不推荐）。
@@ -65,22 +85,43 @@ ollama pull qwen2.5:7b
 ollama serve
 ```
 
-## 隐私 / Privacy
+## 数据与隐私 / Data & privacy
 
-真实账号数据放在 `data/private/` 下，并且已被 git 忽略。  
+- **主库**：`data/private/identity-loom.sqlite3`（单文件，已被 git 忽略）。备份就是复制它。
+- **种子**：`data/private/*.json` / `*.csv`，只在数据库为空时导入一次，之后不再覆盖库里的修改。
+- **密码不进图谱**：图谱只保存身份拓扑（谁绑了谁）。密码、令牌、恢复码这类内容留在你自己的密码文档里，图谱中只写 `〔见 密码文档〕` 这样的指针。`tools/cleanup_graph.py` 可以随时把误入图谱的敏感内容清掉。
+- **LLM**：默认只允许本机地址；如果在「模型设置」里显式允许远程地址，待解析文本就会发往该服务——这需要你自己确认。
+- **图标**：节点图标来自 `cdn.simpleicons.org` 与 Google favicon 服务，会暴露"你有哪些平台"，但不包含账号、手机号或邮箱。
+
 Real account data lives under `data/private/` and is ignored by git.
+Passwords and tokens are deliberately kept out of the graph — only identity topology is stored here.
+
+## 工具 / Tools
+
+| 脚本 | 用途 |
+|---|---|
+| `tools/cleanup_graph.py` | 把密码 / 令牌 / 恢复码从图谱移除，并把备注里被压成 `?` 的换行还原。默认只预览，加 `--apply` 才写库 |
+| `tools/export_neo4j.py` | 把旧 Neo4j 库导出成 JSON（从 Docker + Neo4j 版本迁移时用，需要 `pip install neo4j`） |
 
 ## 运行 / Run
 
-```bash
-docker compose up --build
+只需要 Python 3.10+（不需要 Docker、不需要 Neo4j）：
+
+```powershell
+.\run.ps1     # 首次运行会自动建 venv、装依赖，然后启动前后端
+.\stop.ps1    # 停止
 ```
 
 然后打开 / Then open:
 
-- 前端 / Frontend: http://localhost:5173
-- 接口 / API: http://localhost:8000
-- Neo4j 页面 / Neo4j UI: http://localhost:7474
+- 前端 / Frontend: http://127.0.0.1:5173
+- 接口 / API: http://127.0.0.1:8000
+- 接口文档 / API docs: http://127.0.0.1:8000/docs
+
+数据都在 `data/private/identity-loom.sqlite3` 一个文件里，备份就是复制它。
+
+> 从旧版（Docker + Neo4j）升级：旧库在 `neo4j/data/`，若要保留其中比
+> `graph.json` 更新的改动，先按 [data/README.md](data/README.md) 的「从旧版本迁移」导出。
 
 ## CSV 导入 / CSV import
 

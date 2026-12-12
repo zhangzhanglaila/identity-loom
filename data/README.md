@@ -1,6 +1,6 @@
 # data / 数据目录
 
-本项目的数据分为两类：
+本项目的数据分两类：
 
 ## 1. 示例数据（可提交到 git）
 
@@ -11,18 +11,16 @@
 
 ## 2. 私有数据（绝不提交到 git）
 
-真实账号、手机号、邮箱、密码等信息放在：
+真实数据都在 `data/private/`（已被 `.gitignore` 忽略，git 不跟踪）：
 
-```
-data/private/
-```
+| 文件 | 作用 |
+|---|---|
+| `identity-loom.sqlite3` | **主库**。所有增删改都写在这里；备份就是复制这一个文件 |
+| `*.json` / `*.csv` | **种子**。只在数据库为空（首次启动）时被导入一次 |
+| `*.json.bak` / `*.bak` | 历史快照，仅作参考，程序不会读取 |
+| `llm_settings.json`（在 `data/settings/`） | 模型设置，含明文 API Key |
 
-该目录已通过 `.gitignore` 中的 `data/private/` 规则忽略，**git 不会跟踪它**。
-
-### 数据格式
-
-在 `data/private/` 下放一个或多个 `.json` 文件（也可用 `.csv`），
-后端启动时会自动读取并导入 Neo4j：
+### 数据格式（种子文件）
 
 ```json
 {
@@ -38,8 +36,32 @@ data/private/
 }
 ```
 
+节点 `kind` 取 `you / account / provider / platform / identifier / tag`；
+关系 `relation_type` 取 `owns / belongs_to / binds / verifies / login_by`。
+关系端点必须已存在（或在本文件的 `nodes` 里），否则该条关系会被跳过并计数。
+
+### 备份
+
+```powershell
+# 停掉服务后复制一个文件即可
+Copy-Item data\private\identity-loom.sqlite3 "D:\backup\identityloom-$(Get-Date -Format yyyy-MM-dd).sqlite3"
+```
+
+也可以用界面里的「导入/导出 → 导出备份」生成可读的 JSON（跨版本/跨机器更稳）。
+
 ### 安全提醒
 
-- 私有目录里可以记录密码等敏感信息，但**仅限本地个人使用**，请勿分享或上传。
-- 提交前务必确认 `git status` 中不出现 `data/private/`。
-- 真实数据导入后存储在 `neo4j/data/`（同样被 git 忽略），不会进入版本库。
+- 私有目录里可能记录手机号、邮箱、账号等敏感信息，**仅限本地个人使用**。
+- `llm_settings.json` 里的 API Key 是明文，分享备份前务必清理。
+- 提交前确认 `git status` 中不出现 `data/private/`。
+
+## 3. 从旧版本（Neo4j）迁移过来
+
+旧版本的权威数据在 `neo4j/data/`，而 `graph.json` 只是某个时间点的快照。
+若要保留 Neo4j 里的最新改动，先导出再迁移：
+
+```powershell
+pip install neo4j==5.23.1
+python tools\export_neo4j.py --out data\private\from-neo4j.json
+# 然后删掉（或改名）identity-loom.sqlite3，重启后端 —— 空库会导入这份 JSON
+```
