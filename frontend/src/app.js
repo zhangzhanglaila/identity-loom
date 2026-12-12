@@ -608,6 +608,24 @@
     wechat: 'weixin.qq.com',
     '微信': 'weixin.qq.com',
     '微信小程序': 'mp.weixin.qq.com',
+    // 常用平台补全：这几个之前只配了图标 CDN，CDN 被墙/限流时会退成"首字母"
+    google: 'google.com',
+    '谷歌': 'google.com',
+    github: 'github.com',
+    qq: 'qq.com',
+    telegram: 'telegram.org',
+    douyin: 'douyin.com',
+    '抖音': 'douyin.com',
+    tiktok: 'douyin.com',
+    bilibili: 'bilibili.com',
+    '哔哩哔哩': 'bilibili.com',
+    huawei: 'huawei.com',
+    '华为': 'huawei.com',
+    gemini: 'gemini.google.com',
+    leetcode: 'leetcode.com',
+    bcu: 'bcu.ac.uk',
+    aixj: 'aixj.vip',
+    '四级': 'neea.edu.cn',
     tencent: 'tencent.com',
     '腾讯': 'tencent.com',
     netease: '163.com',
@@ -734,7 +752,7 @@
   };
 
   function faviconUrlForDomain(domain) {
-    return domain ? `https://www.google.com/s2/favicons?sz=64&domain_url=https://${domain}` : null;
+    return domain ? `https://www.google.com/s2/favicons?sz=128&domain_url=https://${domain}` : null;
   }
 
   function normalizeIconKey(value) {
@@ -749,12 +767,24 @@
     return iconAliases[key] || key;
   }
 
-  function iconUrlForNode(node) {
-    if (!node) return null;
-    if (node.kind === 'you') return spideyAvatarUrl;
-    if (node.kind !== 'provider' && node.kind !== 'platform' && node.kind !== 'account') return null;
+  // 图标候选按优先级排列：官方 favicon（带品牌色）→ 内置 SVG → 图标 CDN。
+  // 旧实现只返回一个 URL，且 CDN（simpleicons）被墙/限流时直接退回"首字母"，
+  // 于是微信这类没有内置 SVG 的平台永远拿不到绿色图标。
+  function iconCandidatesForNode(node) {
+    if (!node) return [];
+    if (node.kind === 'you') return [spideyAvatarUrl];
+    if (node.kind !== 'provider' && node.kind !== 'platform' && node.kind !== 'account') return [];
     const key = resolvedIconKey(node.platform || node.name);
-    return localPlatformIcons[key] || platformIcons[key] || faviconUrlForDomain(platformDomains[key]) || null;
+    const candidates = [];
+    const domain = platformDomains[key];
+    if (domain) candidates.push(faviconUrlForDomain(domain));
+    if (localPlatformIcons[key]) candidates.push(localPlatformIcons[key]);
+    if (platformIcons[key]) candidates.push(platformIcons[key]);
+    return candidates;
+  }
+
+  function iconUrlForNode(node) {
+    return iconCandidatesForNode(node)[0] || null;
   }
 
   function initialsForNode(node) {
@@ -2027,23 +2057,33 @@
       const myEffectId = ++effectIdRef.current;
       const iconCache = iconCacheRef.current;
       processed.nodes.forEach((node) => {
-        const url = iconUrlForNode(node);
-        if (!url || iconCache.has(url)) return;
-        const image = new Image();
-        iconCache.set(url, { image: image, loaded: false, failed: false });
-        image.onload = () => {
-          if (myEffectId !== effectIdRef.current) return;
-          const entry = iconCache.get(url);
-          if (entry) entry.loaded = true;
-          if (renderFnRef.current) renderFnRef.current();
+        const candidates = iconCandidatesForNode(node);
+        if (!candidates.length || iconCache.has(node.id)) return;
+        const entry = { image: new Image(), loaded: false, failed: false, candidates, index: 0 };
+        iconCache.set(node.id, entry);
+        const loadAt = (index) => {
+          if (index >= candidates.length) {
+            // 所有候选都失败：标记 failed，渲染层会退回"首字母"样式
+            entry.failed = true;
+            if (renderFnRef.current) renderFnRef.current();
+            return;
+          }
+          entry.index = index;
+          entry.image.onload = () => {
+            if (myEffectId !== effectIdRef.current) return;
+            entry.loaded = true;
+            entry.failed = false;
+            if (renderFnRef.current) renderFnRef.current();
+          };
+          entry.image.onerror = () => {
+            if (myEffectId !== effectIdRef.current) return;
+            // 关键：一个源失败就换下一个（favicon → 内置 SVG → CDN），
+            // 旧实现失败后直接退回首字母，导致有可用 favicon 也不用
+            loadAt(index + 1);
+          };
+          entry.image.src = candidates[index];
         };
-        image.onerror = () => {
-          if (myEffectId !== effectIdRef.current) return;
-          const entry = iconCache.get(url);
-          if (entry) entry.failed = true;
-          if (renderFnRef.current) renderFnRef.current();
-        };
-        image.src = url;
+        loadAt(0);
       });
 
       const width = container.clientWidth || 1000;
@@ -2285,7 +2325,7 @@
 
         processed.nodes.forEach((node) => {
           const active = isActiveNode(node);
-          const hasIcon = Boolean(iconUrlForNode(node));
+          const hasIcon = iconCandidatesForNode(node).length > 0;
           const r = nodeVisualRadius(node);
           const fill = node.kind === 'you'
             ? '#050608'
@@ -2338,11 +2378,23 @@
           ctx.strokeStyle = node.id === selectedNodeId ? '#ffffff' : stroke;
           ctx.stroke();
 
-          const iconUrl = iconUrlForNode(node);
-          const icon = iconUrl ? iconCache.get(iconUrl) : null;
+          const icon = iconCache.get(node.id);
           if (icon && icon.loaded && !icon.failed) {
-            const size = node.kind === 'you' ? r * 1.28 : r * 1.18;
+            // 把图标裁进圆形里，当作"应用图标"来画：
+            // 官方 favicon 大多自带白底/彩色底，不裁的话会在深色画布上留一个方块
+            const size = r * 2;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, r - 0.5, 0, Math.PI * 2);
+            ctx.clip();
             ctx.drawImage(icon.image, x - size / 2, y - size / 2, size, size);
+            ctx.restore();
+            // 裁切会盖住描边，重新描一圈保持节点边界
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.lineWidth = node.id === selectedNodeId ? 3 : 1.5;
+            ctx.strokeStyle = node.id === selectedNodeId ? '#ffffff' : stroke;
+            ctx.stroke();
           } else if (hasIcon || node.kind === 'provider' || node.kind === 'platform') {
             ctx.fillStyle = '#d7ecff';
             ctx.font = '800 10px Inter, sans-serif';
