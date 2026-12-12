@@ -11,7 +11,6 @@ from typing import Any, Dict, List
 from app.services.entity_aligner import EntityAligner
 from app.services.graph_service import GraphService
 from app.services.local_llm import LocalLLMClient, LocalLLMError
-from app.services.platform_compaction import compact
 from app.services.nl_extractor import (
     VALID_KINDS,
     VALID_REL_TYPES,
@@ -160,13 +159,8 @@ class LLMImportService:
             service.store.upsert_node(service.normalize_node(node))
         for rel in clean_rels:
             service.store.upsert_relationship(service.normalize_relationship(rel))
-
-        # 阶段三：收敛平台节点。抽取天然会给每个账号配一个平台节点，单账号平台
-        # 就成了图上的一对重复点；写库后按同一套规则收掉，避免冗余越攒越多。
-        merged = compact(self.store)
         return {
             "nodes": len(clean_nodes),
             "relationships": len(clean_rels),
             "skipped_relationships": skipped,
-            "merged_providers": merged["dropped"] + merged["promoted"],
         }

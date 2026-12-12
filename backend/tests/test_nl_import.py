@@ -123,21 +123,6 @@ class FakeWriteStore:
         self.rels[payload["id"]] = dict(payload)
         return payload
 
-    def update_node(self, node_id, payload):
-        node = self.nodes.get(node_id)
-        if node is None:
-            return None
-        node.update(payload)
-        return node
-
-    def delete_node(self, node_id):
-        removed = 1 if self.nodes.pop(node_id, None) is not None else 0
-        self.rels = {
-            rid: rel for rid, rel in self.rels.items()
-            if rel.get("source") != node_id and rel.get("target") != node_id
-        }
-        return removed
-
 
 class TestAlignerMatch(unittest.TestCase):
     @classmethod
@@ -340,41 +325,6 @@ class TestApply(unittest.TestCase):
         )
         self.assertEqual(result["relationships"], 1)
         self.assertEqual(result["skipped_relationships"], 0)
-
-    def test_apply_collapses_single_account_platform(self):
-        # 单账号平台：抽取总会连带一个平台节点，写库后应收成账号一个点
-        store = FakeWriteStore(nodes=[{"id": "you", "kind": "you", "name": "YOU"}])
-        service = self._service(store)
-        result = service.apply(
-            nodes=[
-                {"id": "shark", "kind": "account", "name": "鲨鱼记账", "platform": "鲨鱼记账"},
-                {"id": "prov_鲨鱼记账", "kind": "provider", "name": "鲨鱼记账"},
-            ],
-            relationships=[
-                {"source": "you", "target": "shark", "relation_type": "owns"},
-                {"source": "shark", "target": "prov_鲨鱼记账", "relation_type": "belongs_to"},
-            ],
-        )
-        self.assertEqual(result["merged_providers"], 1)
-        self.assertNotIn("prov_鲨鱼记账", store.nodes)
-        self.assertIn("shark", store.nodes)
-        self.assertNotIn("rel__shark__belongs_to__prov_鲨鱼记账", store.rels)
-
-    def test_apply_keeps_platform_with_two_accounts(self):
-        store = FakeWriteStore(nodes=[{"id": "prov_Google", "kind": "provider", "name": "Google"}])
-        service = self._service(store)
-        result = service.apply(
-            nodes=[
-                {"id": "g_main", "kind": "account", "name": "主号", "platform": "Google"},
-                {"id": "g_small", "kind": "account", "name": "小号", "platform": "Google"},
-            ],
-            relationships=[
-                {"source": "g_main", "target": "prov_Google", "relation_type": "belongs_to"},
-                {"source": "g_small", "target": "prov_Google", "relation_type": "belongs_to"},
-            ],
-        )
-        self.assertEqual(result["merged_providers"], 0)
-        self.assertIn("prov_Google", store.nodes)
 
 
 class TestServiceOrchestration(unittest.TestCase):
