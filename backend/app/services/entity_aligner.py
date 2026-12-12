@@ -17,6 +17,16 @@ from typing import Any, Dict, List, Optional
 
 from app.services.nl_extractor import PLATFORM_ALIAS
 
+# 关系类型 → 允许的端点 kind 组合（与 SYSTEM_PROMPT 的 schema 一致）
+_KIND_RULES: Dict[str, set] = {
+    "owns": {("you", "account")},
+    "belongs_to": {("account", "provider")},
+    "binds": {("account", "identifier")},
+    "verifies": {("account", "identifier")},
+    "login_by": {("account", "account"), ("account", "provider"),
+                 ("provider", "account"), ("provider", "provider")},
+}
+
 
 def _norm(text: Any) -> str:
     return re.sub(r"\s+", "", str(text or "")).strip().lower()
@@ -103,6 +113,13 @@ class EntityAligner:
         name_c = _norm(name) if name else ""
         candidates = [c for c in (mention_c, name_c) if c]
         name_exact_fallback = None
+
+        # 0. 主用户节点："我/本人" 永远对齐到唯一的 you 节点，绝不新建 you_2
+        if kind == "you":
+            node = self.by_id.get("you") or next(
+                (n for n in self.nodes if n.get("kind") == "you"), None)
+            if node:
+                return self._hit(node, 0.95, "主用户节点自动对齐")
 
         # 1. 值精确匹配（手机号 / 邮箱）
         phone = props.get("phone")
@@ -333,6 +350,37 @@ class EntityAligner:
 
         aligned_entities = [aligned_by_id[nid] for nid in order]
 
+        # "壳账号"折叠：新账号提案没有任何身份属性，且名称只是平台名+账号后缀
+        # （如"维达平台账号"）时，并入同批 provider 节点，避免一个平台拆成两个节点
+        identity_fields = ("username", "nickname", "email", "phone", "uid", "url")
+        shell_suffixes = {"", "账号", "账户", "的账号", "平台账号", "网站账号"}
+
+        def _shell_host(ae: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            acc_norm = _norm(ae["node"].get("name") or "")
+            if not acc_norm:
+                return None
+            for pe in aligned_by_id.values():
+                if pe is ae or pe["node"].get("kind") != "provider":
+                    continue
+                prov_norm = _norm(pe["node"].get("name") or "")
+                if prov_norm and acc_norm.startswith(prov_norm) \
+                        and acc_norm[len(prov_norm):] in shell_suffixes:
+                    return pe
+            return None
+
+        for ae in list(aligned_by_id.values()):
+            if ae["status"] != "new" or ae["node"].get("kind") != "account":
+                continue
+            if any(ae["node"].get(f) for f in identity_fields):
+                continue
+            host = _shell_host(ae)
+            if host is None:
+                continue
+            host["mentions"].extend(ae["mentions"])
+            del aligned_by_id[ae["node"]["id"]]
+            order.remove(ae["node"]["id"])
+        aligned_entities = [aligned_by_id[nid] for nid in order]
+
         # mention → 节点 id（"我/本人/自己" 直接映射到 you）
         node_map: Dict[str, str] = {}
         for ae in aligned_entities:
@@ -353,6 +401,12 @@ class EntityAligner:
             rtype = rel.get("relation_type")
             src_node, tgt_node = nodes_by_id.get(src), nodes_by_id.get(tgt)
             src, tgt, rtype = _normalize_direction(src_node, tgt_node, src, tgt, rtype)
+            # 端点 kind 必须匹配关系 schema（如 owns 只能 you->account），
+            # 拦截 "我 owns 某平台" 这类幻觉关系；端点不在本批时无法判断，放行由 apply 兜底
+            allowed = _KIND_RULES.get(rtype)
+            sk, tk = (src_node or {}).get("kind"), (tgt_node or {}).get("kind")
+            if allowed and sk and tk and (sk, tk) not in allowed:
+                continue
             key = (src, tgt, rtype)
             if key in seen_batch_keys:
                 # 本批抽取重复产出同一条关系：只保留一行候选

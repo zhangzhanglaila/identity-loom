@@ -357,5 +357,93 @@ class TestPrivacyGuard(unittest.TestCase):
             get_settings.cache_clear()
 
 
+WECHAT_LOGIN_TEXT = "我用微信登录了维达平台"
+
+# 模拟本地模型对上句的真实输出（含已观察到的两类错误：
+# 1) 为"我"新建 you 节点；2) 为"维达平台"同时造 壳账号 + provider 两个节点、
+#    并多输出 owns/belongs_to 关系）
+FAKE_WECHAT_LLM_JSON = json.dumps(
+    {
+        "entities": [
+            {"mention": "我", "kind": "you", "name": "我"},
+            {"mention": "微信", "kind": "provider", "name": "微信"},
+            {"mention": "注册了维达平台", "kind": "account", "name": "维达平台账号"},
+            {"mention": "维达平台", "kind": "provider", "name": "维达平台"},
+        ],
+        "relationships": [
+            {"source_mention": "我", "target_mention": "注册了维达平台",
+             "relation_type": "owns", "confidence": 0.9},
+            {"source_mention": "注册了维达平台", "target_mention": "维达平台",
+             "relation_type": "belongs_to", "confidence": 0.9},
+            {"source_mention": "注册了维达平台", "target_mention": "微信",
+             "relation_type": "login_by", "confidence": 0.8},
+            {"source_mention": "我", "target_mention": "微信",
+             "relation_type": "owns", "confidence": 0.6},
+        ],
+        "uncertainties": [],
+    },
+    ensure_ascii=False,
+)
+
+
+class TestWechatLoginExtract(unittest.TestCase):
+    """回归：'我用微信登录了维达平台' 应只产出 维达平台 一个新节点 + 一条 login_by。"""
+
+    def setUp(self):
+        self.nodes = [
+            {"id": "you", "kind": "you", "name": "我"},
+            {"id": "prov_微信", "kind": "provider", "name": "微信", "platform": "WeChat"},
+        ]
+        self.aligner = EntityAligner(self.nodes)
+
+    def _align_fake(self):
+        raw = parse_extraction(FAKE_WECHAT_LLM_JSON)
+        return self.aligner.align_extraction(raw, [])
+
+    def test_me_aligns_to_existing_you_no_you2(self):
+        aligned = self._align_fake()
+        ids = [ae["node"]["id"] for ae in aligned["entities"]]
+        self.assertNotIn("you_2", ids)
+        me = next(ae for ae in aligned["entities"] if "我" in ae["mentions"])
+        self.assertEqual(me["status"], "existing")
+        self.assertEqual(me["matched_node_id"], "you")
+
+    def test_shell_account_collapsed_into_provider(self):
+        aligned = self._align_fake()
+        ids = [ae["node"]["id"] for ae in aligned["entities"]]
+        self.assertEqual(ids, ["you", "prov_微信", "prov_维达平台"])
+
+    def test_single_login_by_relation(self):
+        aligned = self._align_fake()
+        rels = [(r["source"], r["relation_type"], r["target"]) for r in aligned["relationships"]]
+        self.assertIn(("prov_维达平台", "login_by", "prov_微信"), rels)
+        self.assertEqual([r for r in rels if r[1] != "login_by"], [])
+
+    def test_account_with_identity_not_collapsed(self):
+        # 有具体身份信息的账号（昵称/邮箱等）不能被折叠进 provider
+        raw = parse_extraction(json.dumps({
+            "entities": [
+                {"mention": "维达平台账号", "kind": "account", "name": "维达平台账号",
+                 "properties": {"username": "wida_fan"}},
+                {"mention": "维达平台", "kind": "provider", "name": "维达平台"},
+            ],
+            "relationships": [], "uncertainties": [],
+        }, ensure_ascii=False))
+        aligned = self.aligner.align_extraction(raw, [])
+        ids = [ae["node"]["id"] for ae in aligned["entities"]]
+        self.assertNotIn("prov_维达平台_2", ids)
+        self.assertEqual(len([i for i in ids if i.startswith("account_")]), 1)
+
+    def test_rule_extract_login_by(self):
+        raw = rule_extract(WECHAT_LOGIN_TEXT)
+        mentions = {e["mention"]: e["kind"] for e in raw["entities"]}
+        self.assertEqual(mentions.get("微信"), "provider")
+        self.assertEqual(mentions.get("维达平台"), "provider")
+        self.assertNotIn("account", mentions.values())  # 未提账号细节就不造账号节点
+        rels = [(r["source_mention"], r["relation_type"], r["target_mention"])
+                for r in raw["relationships"]]
+        self.assertIn(("维达平台", "login_by", "微信"), rels)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
